@@ -1,0 +1,8 @@
+[Unit]
+Description=Process due Shrimply Smart automatic feeding
+After=network-online.target mariadb.service mysql.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/www/shrimplysmart/backend
+ExecStart=/var/www/shrimplysmart/backend/.venv/bin/python manage.py process_auto_feeds

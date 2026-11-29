@@ -1093,15 +1093,16 @@ class FeederDailyPortionTests(APITestCase):
         from unittest.mock import patch
         from django.utils import timezone
         from .models import FeedingLog
-        due_at = timezone.localtime(timezone.now()).replace(hour=4, minute=30, second=0, microsecond=0)
-        if due_at > timezone.now():
-            due_at -= timedelta(days=1)
+        due_at = timezone.now() - timedelta(seconds=30)
+        slot = timezone.localtime(due_at).strftime('%H:%M')
+        self.feeder.daily_schedule = [slot]
+        self.feeder.daily_portions_grams = {slot: 20000}
         self.feeder.auto_enabled = True
         self.feeder.next_feed_at = due_at
         self.feeder.capacity_max = 25000
         self.feeder.capacity_current = 25000
         self.feeder.save()
-        with patch('api.views.enqueue_servo_job') as enqueue:
+        with patch('api.feeder_schedule.enqueue_servo_job') as enqueue:
             response = self.client.get('/api/feeder/process_auto_feed/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(FeedingLog.objects.get(feeder=self.feeder).portion_grams, 20000)
@@ -1114,15 +1115,16 @@ class FeederDailyPortionTests(APITestCase):
         from django.utils import timezone
         from .models import FeedingLog
 
-        due_at = timezone.localtime(timezone.now()).replace(hour=4, minute=30, second=0, microsecond=0)
-        if due_at > timezone.now():
-            due_at -= timedelta(days=1)
+        due_at = timezone.now() - timedelta(seconds=30)
+        slot = timezone.localtime(due_at).strftime('%H:%M')
+        self.feeder.daily_schedule = [slot]
+        self.feeder.daily_portions_grams = {slot: 20000}
         self.feeder.auto_enabled = True
         self.feeder.next_feed_at = due_at
         self.feeder.capacity_current = 0
         self.feeder.save()
 
-        with patch('api.views.enqueue_servo_job') as enqueue:
+        with patch('api.feeder_schedule.enqueue_servo_job') as enqueue:
             response = self.client.get('/api/feeder/process_auto_feed/')
 
         self.assertEqual(response.status_code, 200)
@@ -1139,21 +1141,75 @@ class FeederDailyPortionTests(APITestCase):
         from django.utils import timezone
         from .models import FeedingLog
 
-        due_at = timezone.localtime(timezone.now()).replace(hour=4, minute=30, second=0, microsecond=0)
-        if due_at > timezone.now():
-            due_at -= timedelta(days=1)
+        due_at = timezone.now() - timedelta(seconds=30)
+        slot = timezone.localtime(due_at).strftime('%H:%M')
+        self.feeder.daily_schedule = [slot]
+        self.feeder.daily_portions_grams = {slot: 20000}
         self.feeder.auto_enabled = True
         self.feeder.next_feed_at = due_at
         self.feeder.capacity_current = 0
         self.feeder.save()
 
-        with patch('api.management.commands.process_auto_feeds.enqueue_servo_job') as enqueue:
+        with patch('api.feeder_schedule.enqueue_servo_job') as enqueue:
             call_command('process_auto_feeds')
 
         self.feeder.refresh_from_db()
         self.assertEqual(self.feeder.capacity_current, 0)
         self.assertEqual(FeedingLog.objects.get(feeder=self.feeder).portion_grams, 20000)
         self.assertEqual(enqueue.call_args.kwargs['target_grams'], 20000)
+
+    def test_late_feed_is_skipped_and_alerted(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.utils import timezone
+        from .models import Alert, FeedingLog
+
+        self.feeder.auto_enabled = True
+        self.feeder.next_feed_at = timezone.now() - timedelta(minutes=11)
+        self.feeder.save()
+        with patch('api.feeder_schedule.enqueue_servo_job') as enqueue:
+            response = self.client.get('/api/feeder/process_auto_feed/')
+        self.assertEqual(response.status_code, 200)
+        self.feeder.refresh_from_db()
+        self.assertGreater(self.feeder.next_feed_at, timezone.now())
+        self.assertFalse(FeedingLog.objects.filter(feeder=self.feeder).exists())
+        self.assertTrue(Alert.objects.filter(parameter='missed_feed').exists())
+        enqueue.assert_not_called()
+
+    def test_browser_and_server_claim_due_feed_once(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.core.management import call_command
+        from django.utils import timezone
+        from .models import FeedingLog
+
+        due_at = timezone.now() - timedelta(seconds=20)
+        self.feeder.auto_enabled = True
+        self.feeder.next_feed_at = due_at
+        self.feeder.save()
+        with patch('api.feeder_schedule.enqueue_servo_job') as enqueue:
+            self.assertEqual(self.client.get('/api/feeder/process_auto_feed/').status_code, 200)
+            call_command('process_auto_feeds')
+        self.assertEqual(FeedingLog.objects.filter(feeder=self.feeder).count(), 1)
+        enqueue.assert_called_once()
+
+    def test_failed_servo_queue_does_not_create_feeding_record(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.utils import timezone
+        from .feeder_schedule import process_due_feeder
+        from .models import FeedingLog
+
+        due_at = timezone.now() - timedelta(seconds=20)
+        self.feeder.auto_enabled = True
+        self.feeder.next_feed_at = due_at
+        self.feeder.save()
+        with patch('api.feeder_schedule.enqueue_servo_job', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'Could not queue'):
+                process_due_feeder(self.feeder.pk)
+        self.feeder.refresh_from_db()
+        self.assertEqual(self.feeder.next_feed_at, due_at)
+        self.assertFalse(FeedingLog.objects.filter(feeder=self.feeder).exists())
 
     def test_dispense_summary_excludes_plan_and_hardware_test(self):
         from .models import FeedingLog

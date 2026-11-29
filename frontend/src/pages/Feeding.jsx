@@ -15,7 +15,6 @@ import {
   toggleAutoFeeding,
   feedOnce,
   refillFeeder,
-  processAutoFeedTick,
   fetchFeedingHistory,
   fetchMlFeedRecommendation,
   applyMlTodayFeed
@@ -36,10 +35,10 @@ function localDateTimeNow() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-function Toggle({ checked, onChange, label }) {
+function Toggle({ checked, onChange, label, disabled = false }) {
   const privileges = usePrivileges()
   return (
-    <button disabled={!privileges.update}
+    <button disabled={disabled || !privileges.update}
       type="button"
       onClick={() => onChange(!checked)}
       className="relative inline-flex h-9 w-16 shrink-0 items-center rounded-full transition-all focus:outline-none"
@@ -86,6 +85,10 @@ export default function Feeding() {
   const privileges = usePrivileges()
   const { t } = useLanguage();
   const [state, setState] = useState(() => DEFAULT_FEEDER_STATE);
+  const [feederLoaded, setFeederLoaded] = useState(false);
+  const [autoModeSaving, setAutoModeSaving] = useState(false);
+  const autoModeSavingRef = useRef(false);
+  const autoModeVersionRef = useRef(0);
   const [now, setNow] = useState(Date.now());
   const [feedingHistory, setFeedingHistory] = useState([]);
   const [feedTotal, setFeedTotal] = useState(0);
@@ -492,31 +495,6 @@ export default function Feeding() {
     }
   };
 
-  // Turning Auto Feeding on should immediately pull the freshest ML
-  // recommendation and push it into the daily schedule, instead of leaving
-  // whatever schedule (or none) was there before.
-  const enableAutoFeedingWithMlPlan = async () => {
-    setMlLoading(true);
-    setMlError(null);
-    try {
-      const data = await fetchMlFeedRecommendation();
-      if (data?.error) {
-        setMlError(data.error);
-        flash(`Auto feeding is on, but couldn't load today's recommendation: ${data.error}`, 'error');
-        return;
-      }
-      setMlRec(data);
-      setMlLoading(false);
-      await useAsTodayFeed(data);
-    } catch (e) {
-      const msg = e.message || 'Failed to load ML recommendation';
-      setMlError(msg);
-      flash(`Auto feeding is on, but couldn't load today's recommendation: ${msg}`, 'error');
-    } finally {
-      setMlLoading(false);
-    }
-  };
-
   // UI only supports interval + daily scheduling.
   // If backend ever returns another value, default to interval.
   const effectiveScheduleType = state.scheduleType === 'daily' ? 'daily' : 'interval';
@@ -548,6 +526,7 @@ export default function Feeding() {
           fetchDispenseSummary().catch(() => null)
         ]);
         setState(feederState);
+        setFeederLoaded(true);
         if (summary) setDispenseSummary(summary);
         setPortionDraft(String(gramsToKgInput(feederState.portionGrams)));
         setRateDraft(String(feederState.feedRateGramsPerMinute));
@@ -570,7 +549,7 @@ export default function Feeding() {
         }
       } catch (error) {
         console.error('Failed to load feeder data:', error);
-        // Keep default state
+        flash(error.message || 'Could not load feeder settings', 'error');
       }
     };
     loadData();
@@ -699,14 +678,16 @@ export default function Feeding() {
       .then((updated) => setState(updated))
       .catch((error) => console.error('Failed to migrate schedule type:', error));
   }, [state.scheduleType, privileges.update]);
-  // Tick every 30 seconds: update time and process auto feed events
+  // The server timer runs feeds even with no browser open. This only refreshes the UI.
   useInterval(async () => {
     setNow(Date.now());
-    if (!privileges.update) return;
+    if (autoModeSavingRef.current) return;
+    const version = autoModeVersionRef.current;
     try {
-      const updatedState = await processAutoFeedTick();
-      if (updatedState && updatedState.id) {
+      const updatedState = await fetchFeederState();
+      if (version === autoModeVersionRef.current && updatedState && updatedState.id) {
         setState(updatedState);
+        setFeederLoaded(true);
         // Refresh history every other tick (~60 seconds)
         if (now % 60000 < 30000) {
           const history = await fetchFeedingHistory(100);
@@ -714,7 +695,8 @@ export default function Feeding() {
         }
       }
     } catch (error) {
-      console.error('Failed to process auto feed:', error);
+      console.error('Failed to refresh feeder state:', error);
+      if (version === autoModeVersionRef.current) setFeederLoaded(false);
     }
   }, 30000);
 
@@ -1007,29 +989,34 @@ export default function Feeding() {
                   <div className="flex items-center gap-3">
                     <span
                       className="text-sm font-bold tracking-wide"
-                      style={{ color: (state.autoEnabled !== false && state.auto_enabled !== false) ? '#4ade80' : '#94a3b8' }}
+                      style={{ color: feederLoaded && autoFeedingOn ? '#4ade80' : '#94a3b8' }}
                     >
-                      {(state.autoEnabled !== false && state.auto_enabled !== false) ? 'ON' : 'OFF'}
+                      {feederLoaded ? (autoFeedingOn ? 'ON' : 'OFF') : 'Unavailable'}
                     </span>
                     <Toggle
-                      checked={state.autoEnabled !== false && state.auto_enabled !== false}
-                      disabled={!privileges.update} onChange={async (value) => {
+                      checked={autoFeedingOn}
+                      disabled={!privileges.update || !feederLoaded || autoModeSaving} onChange={async (value) => {
+                        if (autoModeSavingRef.current) return;
+                        autoModeSavingRef.current = true;
+                        autoModeVersionRef.current += 1;
+                        setAutoModeSaving(true);
                         try {
                           const updatedState = await toggleAutoFeeding(value);
                           setState(updatedState);
-                          if (value) {
-                            flash("Auto feeding on — applying today's ML recommendation…", 'success');
-                            await enableAutoFeedingWithMlPlan();
-                          }
+                          flash(value ? 'Auto feeding on using the saved schedule' : 'Auto feeding off', 'success');
                         } catch (error) {
                           console.error('Failed to toggle auto feeding:', error);
+                          flash(error.message || 'Could not change auto feeding', 'error');
+                        } finally {
+                          autoModeSavingRef.current = false;
+                          setAutoModeSaving(false);
                         }
                       }}
                       label="Auto Feeding Toggle"
                     />
                   </div>
                 </div>
-                {(state.autoEnabled !== false && state.auto_enabled !== false) && (
+                {feederLoaded && autoFeedingOn && (
                   <div className="p-4 bg-gradient-to-r from-green-500 to-emerald-500 rounded-xl shadow-md text-white">
                     <div className="flex items-start justify-between">
                       <div>

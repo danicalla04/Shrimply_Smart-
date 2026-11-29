@@ -27,6 +27,7 @@ from channels.layers import get_channel_layer
 from asgiref.sync import async_to_sync
 from .alert_service import AlertService
 from .feeder_servo_scheduler import cancel_future_servo_jobs, enqueue_servo_job
+from .feeder_schedule import process_due_feeder
 from .feeder_level import LOW_FEED_PERCENT, fresh_hopper_percent
 from .feeder_live import latest_feeder_sample, record_feeder_sample
 import requests
@@ -1296,35 +1297,13 @@ class FeederViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def process_auto_feed(self, request):
-        """Process any due auto feeds (call this periodically)"""
+        """Process a due auto feed with the same lock used by the server task."""
         try:
             feeder = self.queryset.first()
             if not feeder:
                 feeder = Feeder.objects.create()
-
-            now = timezone.now()
-            if feeder.auto_enabled and feeder.next_feed_at and now >= feeder.next_feed_at:
-                # The level is an estimate. Keep the timed servo command active at 0%.
-                portion = float(feeder.portion_for_due_feed(feeder.next_feed_at))
-                capacity_before = feeder.capacity_current
-                feeder.capacity_current = max(0, feeder.capacity_current - portion)
-                feeder.last_fed_at = now
-                feeder.next_feed_at = feeder.get_next_feed_time()
-                feeder.save()
-
-                _maybe_alert_feeder_capacity_low(feeder)
-
-                FeedingLog.objects.create(
-                    feeder=feeder,
-                    feed_type='scheduled',
-                    portion_grams=portion,
-                    capacity_before=capacity_before,
-                    capacity_after=feeder.capacity_current,
-                    weather_conditions=None,
-                    notes=f'Auto feeding command: {portion}g requested; hopper estimate was {capacity_before}g',
-                )
-                enqueue_servo_job(target_grams=portion, on_at=now, device_id="wemos-poller")
-
+            process_due_feeder(feeder.pk)
+            feeder.refresh_from_db()
             serializer = self.get_serializer(feeder)
             return Response(serializer.data)
         except Exception as e:
@@ -1405,7 +1384,8 @@ class FeederViewSet(viewsets.ModelViewSet):
             return Response({'today_grams': 0, 'total_grams': 0, 'last_grams': None, 'last_at': None,
                              'last_command_grams': None, 'last_command_at': None, 'count_today': 0})
         logs = feeder.feeding_logs.exclude(notes__startswith='Applied ML today feed plan:').exclude(notes__startswith='Servo feed:')
-        today_logs = logs.filter(timestamp__date=timezone.localdate())
+        today_start = timezone.localtime(timezone.now()).replace(hour=0, minute=0, second=0, microsecond=0)
+        today_logs = logs.filter(timestamp__gte=today_start, timestamp__lt=today_start + timedelta(days=1))
         latest = logs.first()
         last_command = logs.filter(is_manual_entry=False).first()
         return Response({

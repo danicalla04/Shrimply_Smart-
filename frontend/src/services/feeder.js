@@ -1,7 +1,7 @@
 // Backend-integrated feeder service with advanced scheduling
 import { authService } from './auth'
 import API_BASE from './apiConfig'
-const STORAGE_KEY = 'feeder_state_v1'; // fallback for offline
+const STORAGE_KEY = 'feeder_state_v1'; // legacy local data; never authoritative for live controls
 export const DEFAULT_FEED_RATE_GRAMS_PER_MINUTE = 1207.5
 
 export const DEFAULT_FEEDER_STATE = {
@@ -66,17 +66,12 @@ export function saveFeederState(state) {
 
 // Backend API functions
 export async function fetchFeederState() {
-  try {
-    const response = await authService.apiCall(`${API_BASE}/feeder/`)
-    if (response && typeof response.json === 'function') {
-      const data = await response.json()
-      return data.length > 0 ? normalizeFeederData(data[0]) : DEFAULT_FEEDER_STATE
-    }
-    return response?.data?.length > 0 ? normalizeFeederData(response.data[0]) : DEFAULT_FEEDER_STATE
-  } catch (error) {
-    console.error('Failed to fetch feeder state:', error)
-    return getFeederState() // fallback
+  const response = await authService.apiCall(`${API_BASE}/feeder/`)
+  const data = typeof response?.json === 'function' ? await response.json() : response?.data
+  if (response?.ok === false || !Array.isArray(data)) {
+    throw new Error(data?.error || 'Could not load feeder state')
   }
+  return data.length > 0 ? normalizeFeederData(data[0]) : DEFAULT_FEEDER_STATE
 }
 
 export async function fetchMlFeedRecommendation(seasonId = null, opts = {}) {
@@ -157,23 +152,14 @@ export async function deleteFeedingRecord(recordId) {
 }
 
 export async function toggleAutoFeeding(enabled) {
-  try {
-    const response = await authService.apiCall(`${API_BASE}/feeder/toggle_auto/`, {
-      method: 'POST',
-      body: JSON.stringify({ enabled })
-    })
-    if (response && typeof response.json === 'function') {
-      return normalizeFeederData(await response.json())
-    }
-    return normalizeFeederData(response?.data || {})
-  } catch (error) {
-    console.error('Failed to toggle auto feeding:', error)
-    // Update localStorage as fallback
-    const current = getFeederState()
-    const updated = toggleAuto(current, enabled)
-    saveFeederState(updated)
-    return updated
+  const response = await authService.apiCall(`${API_BASE}/feeder/toggle_auto/`, {
+    method: 'POST', body: JSON.stringify({ enabled })
+  })
+  const data = typeof response?.json === 'function' ? await response.json() : response?.data
+  if (response?.ok === false || !data || typeof data.auto_enabled !== 'boolean') {
+    throw new Error(data?.error || 'Could not change auto feeding')
   }
+  return normalizeFeederData(data)
 }
 
 export async function logDummyFeed(portionGrams, seconds) {
@@ -190,22 +176,12 @@ export async function logDummyFeed(portionGrams, seconds) {
 }
 
 export async function feedOnce() {
-  try {
-    const response = await authService.apiCall(`${API_BASE}/feeder/feed_once/`, {
-      method: 'POST'
-    })
-    if (response && typeof response.json === 'function') {
-      return normalizeFeederData(await response.json())
-    }
-    return normalizeFeederData(response?.data || {})
-  } catch (error) {
-    console.error('Failed to feed once:', error)
-    // Update localStorage as fallback
-    const current = getFeederState()
-    const updated = feedOnceLocal(current)
-    saveFeederState(updated)
-    return updated
+  const response = await authService.apiCall(`${API_BASE}/feeder/feed_once/`, { method: 'POST' })
+  const data = typeof response?.json === 'function' ? await response.json() : response?.data
+  if (response?.ok === false || !data || typeof data.auto_enabled !== 'boolean') {
+    throw new Error(data?.error || 'Could not start feeding')
   }
+  return normalizeFeederData(data)
 }
 
 export async function refillFeeder() {
@@ -219,20 +195,12 @@ export async function refillFeeder() {
 }
 
 export async function processAutoFeedTick() {
-  try {
-    const response = await authService.apiCall(`${API_BASE}/feeder/process_auto_feed/`)
-    if (response && typeof response.json === 'function') {
-      return normalizeFeederData(await response.json())
-    }
-    return normalizeFeederData(response?.data || {})
-  } catch (error) {
-    console.error('Failed to process auto feed:', error)
-    // Process locally as fallback
-    const current = getFeederState()
-    const updated = processAutoFeedTickLocal(current)
-    saveFeederState(updated)
-    return updated
+  const response = await authService.apiCall(`${API_BASE}/feeder/process_auto_feed/`)
+  const data = typeof response?.json === 'function' ? await response.json() : response?.data
+  if (response?.ok === false || !data || typeof data.auto_enabled !== 'boolean') {
+    throw new Error(data?.error || 'Could not refresh auto feeding')
   }
+  return normalizeFeederData(data)
 }
 
 export async function fetchFeedingHistory(limit = 50) {
@@ -273,7 +241,7 @@ function normalizeFeederData(data) {
 
   return {
     // Basic settings
-    autoEnabled: data.auto_enabled !== false,
+    autoEnabled: data.auto_enabled === true,
     intervalMinutes: data.interval_minutes || 60,
     portionGrams: data.portion_grams ?? 50,
     feedRateGramsPerMinute: data.feed_rate_grams_per_minute ?? DEFAULT_FEED_RATE_GRAMS_PER_MINUTE,

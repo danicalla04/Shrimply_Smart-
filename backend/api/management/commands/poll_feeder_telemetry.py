@@ -10,7 +10,7 @@ from django.utils import timezone
 from api.models import SensorReading, Threshold
 from api.alert_service import AlertService
 from api.feeder_live import record_feeder_sample
-from api.feeder_servo_scheduler import process_servo_schedule_tick, ensure_next_servo_job_seeded
+from api.feeder_servo_scheduler import process_servo_schedule_tick
 
 
 class Command(BaseCommand):
@@ -84,7 +84,6 @@ class Command(BaseCommand):
         try:
             next_poll_at = time.monotonic()
             next_schedule_at = time.monotonic()
-            next_seed_at = time.monotonic()
 
             while True:
                 try:
@@ -100,13 +99,6 @@ class Command(BaseCommand):
                             self.stdout.write(self.style.SUCCESS(f"[SERVO] STOP job_id={tick.stopped_job_id}"))
                         if tick.error:
                             self.stderr.write(f"[SERVO] {tick.error}")
-
-                    # Keep one future scheduled job seeded from Feeder settings
-                    if enable_servo_scheduler and now_mono >= next_seed_at:
-                        next_seed_at = now_mono + 5.0
-                        seeded_id = ensure_next_servo_job_seeded(device_id=device_id)
-                        if seeded_id is not None:
-                            self.stdout.write(self.style.SUCCESS(f"[SERVO] SEEDED job_id={seeded_id}"))
 
                     # Telemetry poll (slower cadence)
                     if now_mono >= next_poll_at:

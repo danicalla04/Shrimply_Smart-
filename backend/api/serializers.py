@@ -86,7 +86,9 @@ class FeederSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
     def get_next_feed_time(self, obj):
-        return obj.get_next_feed_time()
+        if not obj.auto_enabled:
+            return None
+        return obj.next_feed_at or obj.get_next_feed_time()
 
     def get_status(self, obj):
         from django.utils import timezone
