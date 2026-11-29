@@ -31,10 +31,10 @@ def enqueue_servo_job(
     device_id: str = "wemos-poller",
     calibration_grams_30s: Optional[float] = None,
 ) -> Optional[int]:
-    """Insert a scheduled servo job into api_feedertelemetry.
+    """Queue an immediate timed ON command for the WeMos PHP poll path.
 
-    This assumes the table has been ALTERed to include:
-      on_at, target_grams, calibration_grams_30s, schedule_status
+    The ON row is visible to servo_cmd_api.php after the surrounding
+    transaction commits. process_auto_feeds writes the matching OFF row.
     """
     if on_at is None:
         on_at = timezone.now()
@@ -54,35 +54,47 @@ def enqueue_servo_job(
         feeder = Feeder.objects.first()
         calibration_grams_30s = float(feeder.feed_rate_grams_per_minute if feeder else 1207.5) / 2
 
-    off_at = on_at + timedelta(seconds=run_seconds_for_grams(grams_int, calibration_grams_30s * 2))
-    now = timezone.now()
     try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                INSERT INTO api_feedertelemetry
-                    (timestamp, motor_state, distance_cm, device_id,
-                     on_at, off_at, target_grams, calibration_grams_30s, schedule_status)
-                VALUES
-                    (%s, %s, %s, %s,
-                     %s, %s, %s, %s, %s)
-                """,
-                [
-                    now,
-                    "OFF",
-                    None,
-                    device_id,
-                    on_at,
-                    off_at,
-                    grams_int,
-                    float(calibration_grams_30s),
-                    "scheduled",
-                ],
-            )
-            return int(cursor.lastrowid)
+        from api.models import FeederTelemetry
+        run_seconds = run_seconds_for_grams(grams_int, calibration_grams_30s * 2)
+        command = FeederTelemetry.objects.create(
+            motor_state='ON', device_id=device_id,
+            run_started_at=on_at, run_seconds=run_seconds,
+        )
+        return command.pk
     except Exception as e:
         logger.warning("Failed to enqueue servo job: %s", e, exc_info=True)
         return None
+
+
+def stop_due_servo_jobs(now=None, *, device_id: str = 'wemos-poller') -> int:
+    """Write one OFF command for each completed timed ON command."""
+    from api.models import FeederTelemetry
+
+    now = now or timezone.now()
+    stopped = 0
+    active_ids = list(FeederTelemetry.objects.filter(
+        device_id=device_id, motor_state='ON',
+        run_started_at__isnull=False, run_stopped_at__isnull=True,
+    ).values_list('pk', flat=True))
+    for command_id in active_ids:
+        with transaction.atomic():
+            command = FeederTelemetry.objects.select_for_update().filter(
+                pk=command_id, run_stopped_at__isnull=True,
+            ).first()
+            if command is None or command.run_seconds is None:
+                continue
+            end_at = command.run_started_at + timedelta(seconds=command.run_seconds)
+            if end_at > now:
+                continue
+            command.run_stopped_at = now
+            command.save(update_fields=['run_stopped_at'])
+            FeederTelemetry.objects.create(
+                motor_state='OFF', device_id=device_id,
+                run_stopped_at=now,
+            )
+            stopped += 1
+    return stopped
 
 
 def cancel_future_servo_jobs(*, device_id: str = "wemos-poller") -> None:

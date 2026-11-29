@@ -1211,6 +1211,52 @@ class FeederDailyPortionTests(APITestCase):
         self.assertEqual(self.feeder.next_feed_at, due_at)
         self.assertFalse(FeedingLog.objects.filter(feeder=self.feeder).exists())
 
+    def test_due_feed_writes_wemos_on_and_timed_off(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .feeder_schedule import process_due_feeder
+        from .feeder_servo_scheduler import stop_due_servo_jobs
+        from .models import FeederTelemetry, FeedingLog
+
+        due_at = timezone.now() - timedelta(seconds=1)
+        slot = timezone.localtime(due_at).strftime('%H:%M')
+        self.feeder.schedule_type = 'daily'
+        self.feeder.daily_schedule = [slot]
+        self.feeder.daily_portions_grams = {slot: 20}
+        self.feeder.auto_enabled = True
+        self.feeder.next_feed_at = due_at
+        self.feeder.save()
+
+        result = process_due_feeder(self.feeder.pk)
+        self.assertEqual(result.status, 'requested')
+        on_command = FeederTelemetry.objects.get(device_id='wemos-poller', motor_state='ON')
+        self.assertGreater(on_command.run_seconds, 0)
+        self.assertEqual(FeedingLog.objects.get(feeder=self.feeder).portion_grams, 20)
+        self.assertEqual(stop_due_servo_jobs(now=on_command.run_started_at + timedelta(seconds=2)), 1)
+        on_command.refresh_from_db()
+        self.assertIsNotNone(on_command.run_stopped_at)
+        self.assertTrue(FeederTelemetry.objects.filter(device_id='wemos-poller', motor_state='OFF').exists())
+
+    def test_due_feed_waits_while_servo_is_running(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .feeder_schedule import process_due_feeder
+        from .models import FeederTelemetry, FeedingLog
+
+        due_at = timezone.now() - timedelta(seconds=10)
+        self.feeder.auto_enabled = True
+        self.feeder.next_feed_at = due_at
+        self.feeder.save()
+        FeederTelemetry.objects.create(
+            device_id='wemos-poller', motor_state='ON',
+            run_started_at=timezone.now(), run_seconds=60,
+        )
+
+        self.assertEqual(process_due_feeder(self.feeder.pk).status, 'feeder_busy')
+        self.feeder.refresh_from_db()
+        self.assertEqual(self.feeder.next_feed_at, due_at)
+        self.assertFalse(FeedingLog.objects.filter(feeder=self.feeder).exists())
+
     def test_dispense_summary_excludes_plan_and_hardware_test(self):
         from .models import FeedingLog
         for grams, notes in [(150, 'Manual feeding'), (25, 'Auto feeding'), (999, 'Applied ML today feed plan: 0.999 kg'), (500, 'Servo feed: test')]:

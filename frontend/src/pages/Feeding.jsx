@@ -30,6 +30,13 @@ function formatFeedDuration(grams, rate) {
   return seconds < 60 ? `${Math.round(seconds)} sec` : `${(seconds / 60).toFixed(1)} min`;
 }
 
+function formatScheduleClock(value) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(value));
+  if (!match) return value;
+  const hour = Number(match[1]);
+  return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? 'PM' : 'AM'}`;
+}
+
 function localDateTimeNow() {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -783,6 +790,8 @@ export default function Feeding() {
   }, [lowFeed, displayPct, state.alertsEnabled, state.alerts_enabled, state.lowFeedAlert, state.low_feed_alert]);
 
   const autoFeedingOn = state.autoEnabled === true || state.auto_enabled === true;
+  const nextFeedAt = state.nextFeedTime ? new Date(state.nextFeedTime) : null;
+  const feedOverdue = feederLoaded && autoFeedingOn && nextFeedAt && Number.isFinite(nextFeedAt.getTime()) && nextFeedAt.getTime() < now;
   const feedProgress = commandFeedProgress(
     dispenseSummary,
     state.feedRateGramsPerMinute || DEFAULT_FEED_RATE_GRAMS_PER_MINUTE,
@@ -826,7 +835,7 @@ export default function Feeding() {
           </div>
           <h3 className="text-lg font-semibold text-slate-800 mb-1">{t('feedingStatus')}</h3>
           <div className="text-sm text-slate-600">
-            {state.nextFeedTime ? `${t('nextFeed')}: ${new Date(state.nextFeedTime).toLocaleString()}` : t('noScheduleSet')}
+            {nextFeedAt ? `${feedOverdue ? 'Feed overdue since' : t('nextFeed')}: ${nextFeedAt.toLocaleString()}` : t('noScheduleSet')}
           </div>
         </div>
 
@@ -867,7 +876,7 @@ export default function Feeding() {
                 className="rounded-lg border border-cyan-400/15 bg-slate-950/40 p-3 text-center hover:border-cyan-300/40 transition-all"
                 title="Click to view/edit this feeding time"
               >
-                <div className="text-xs text-cyan-200/70">{time}</div>
+                <div className="text-xs text-cyan-200/70">{formatScheduleClock(time)}</div>
                 <div className="text-lg font-bold">{kg} kg</div>
                 <div className="text-[10px] text-cyan-200/60 mt-1">Edit</div>
               </button>
@@ -1017,12 +1026,12 @@ export default function Feeding() {
                   </div>
                 </div>
                 {feederLoaded && autoFeedingOn && (
-                  <div className="p-4 bg-gradient-to-r from-green-500 to-emerald-500 rounded-xl shadow-md text-white">
+                  <div className={`p-4 bg-gradient-to-r ${feedOverdue ? 'from-amber-500 to-orange-500' : 'from-green-500 to-emerald-500'} rounded-xl shadow-md text-white`}>
                     <div className="flex items-start justify-between">
                       <div>
-                        <div className="text-sm font-semibold opacity-90 mb-1">{t('nextFeed')}</div>
+                        <div className="text-sm font-semibold opacity-90 mb-1">{feedOverdue ? 'Feed overdue since' : t('nextFeed')}</div>
                         <div className="text-lg font-bold">
-                          {state.nextFeedTime ? new Date(state.nextFeedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : t('calculating')}
+                          {nextFeedAt ? nextFeedAt.toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' }) : t('calculating')}
                         </div>
                       </div>
                       <div className="text-2xl">⏰</div>
@@ -1177,7 +1186,7 @@ export default function Feeding() {
                               disabled={!privileges.update} onClick={() => openSlotEditor(timeStr)}
                               className="flex-1 text-left font-semibold text-slate-800 hover:text-blue-700"
                             >
-                              ⏰ {timeStr}
+                              ⏰ {formatScheduleClock(timeStr)}
                               {kg != null && (
                                 <span className="ml-2 text-sm font-bold text-emerald-700">{kg} kg</span>
                               )}
@@ -1307,7 +1316,7 @@ export default function Feeding() {
                         className="p-3 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white text-center hover:brightness-110"
                         title="Click to edit time / kg"
                       >
-                        <div className="text-xs opacity-90">{time}</div>
+                        <div className="text-xs opacity-90">{formatScheduleClock(time)}</div>
                         <div className="text-xl font-bold">{kg} kg</div>
                       </button>
                     ))}
@@ -1366,7 +1375,7 @@ export default function Feeding() {
                       : Object.keys(todayPlan?.slots_kg || {})
                     ).slice().sort().map((timeStr) => (
                       <label key={timeStr} className="flex items-center gap-3 p-3 bg-white rounded-xl border border-slate-200">
-                        <span className="text-sm font-semibold text-slate-600 w-14">{timeStr}</span>
+                        <span className="text-sm font-semibold text-slate-600 w-20">{formatScheduleClock(timeStr)}</span>
                         <input
                           type="time"
                           defaultValue={timeStr}

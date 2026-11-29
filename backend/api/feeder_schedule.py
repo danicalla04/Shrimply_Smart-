@@ -8,7 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .feeder_servo_scheduler import enqueue_servo_job
-from .models import Alert, Feeder, FeedingLog, WeatherCache
+from .models import Alert, Feeder, FeederTelemetry, FeedingLog, WeatherCache
 
 
 MAX_FEED_LATENESS = timedelta(minutes=2)
@@ -47,6 +47,12 @@ def process_due_feeder(feeder_id, now=None):
                             'The feeder did not start a late command.',
                 )
             result.status = 'missed'
+            return result
+
+        if FeederTelemetry.objects.filter(
+            device_id='wemos-poller', motor_state='ON', run_stopped_at__isnull=True,
+        ).exists():
+            result.status = 'feeder_busy'
             return result
 
         weather_data = WeatherCache.get_weather('Oriental Mindoro') if feeder.weather_adaptation else None
