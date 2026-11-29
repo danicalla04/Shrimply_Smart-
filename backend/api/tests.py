@@ -1300,3 +1300,52 @@ class FeederRateRecalibrationTests(APITestCase):
         custom.refresh_from_db()
         self.assertEqual(old.feed_rate_grams_per_minute, 1207.5)
         self.assertEqual(custom.feed_rate_grams_per_minute, 800)
+
+
+class SeasonDatasetImportTests(APITestCase):
+    def test_existing_eleven_seasons_keep_their_harvests_and_only_missing_batches_are_added(self):
+        from django.core.management import call_command
+        from .models import HarvestEntry, Season, SeasonDataset
+
+        starts = ['2022-03-13', '2022-06-30', '2023-05-31', '2024-03-19',
+                  '2024-07-06', '2024-11-06', '2025-03-07', '2025-06-24',
+                  '2025-10-24', '2026-02-02', '2026-08-09']
+        existing = [Season.objects.create(name=f's{i}', start_date=start, is_active=False)
+                    for i, start in enumerate(starts, 1)]
+        entry = HarvestEntry.objects.create(season=existing[0], date='2022-06-03', amount=4680, unit='kg')
+        call_command('import_season_dataset', verbosity=0)
+        self.assertEqual(Season.objects.count(), 16)
+        self.assertEqual(SeasonDataset.objects.count(), 15)
+        self.assertEqual(SeasonDataset.objects.get(batch_number=2).season_id, existing[0].pk)
+        self.assertTrue(HarvestEntry.objects.filter(pk=entry.pk).exists())
+        self.assertFalse(SeasonDataset.objects.filter(season=existing[-1]).exists())
+
+    def test_import_is_idempotent_and_exposes_batch_rows(self):
+        from django.core.management import call_command
+        from .models import Season, SeasonDataset
+
+        call_command('import_season_dataset', verbosity=0)
+        self.assertEqual(SeasonDataset.objects.count(), 15)
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 841)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 93)
+        count = Season.objects.count()
+        call_command('import_season_dataset', verbosity=0)
+        self.assertEqual(Season.objects.count(), count)
+        self.assertEqual(SeasonDataset.objects.count(), 15)
+        batch_15 = SeasonDataset.objects.get(batch_number=15)
+        self.assertEqual(len(batch_15.sampling_rows), 7)
+        self.assertEqual(batch_15.feeding_days, [])
+
+        self.client.force_authenticate(User.objects.create_user('dataset_admin', is_staff=True))
+        response = self.client.get(f'/api/seasons/{batch_15.season_id}/source_records/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['batch_number'], 15)
+
+    def test_import_reuses_matching_existing_season(self):
+        from django.core.management import call_command
+        from .models import Season, SeasonDataset
+
+        existing = Season.objects.create(name='s1', start_date='2022-03-13', is_active=False)
+        call_command('import_season_dataset', verbosity=0)
+        self.assertEqual(SeasonDataset.objects.get(batch_number=2).season_id, existing.pk)
+        self.assertTrue(Season.objects.filter(pk=existing.pk, name='s1').exists())

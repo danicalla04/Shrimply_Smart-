@@ -67,6 +67,12 @@ export async function getSeasonEntries(seasonId) {
     return res.json()
 }
 
+export async function getSeasonSourceRecords(seasonId) {
+    const res = await authService.apiCall(`${API_BASE}/seasons/${seasonId}/source_records/`)
+    if (!res.ok) throw new Error('Could not load season source records')
+    return res.json()
+}
+
 export async function deleteEntry(entryId) {
     const res = await authService.apiCall(`${API_BASE}/harvest-entries/${entryId}/`, {
         method: 'DELETE',

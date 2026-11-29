@@ -10,7 +10,7 @@ from django.utils.dateparse import parse_datetime
 from django.contrib.auth.models import User
 from .models import (
     SensorReading, Threshold, SensorCalibration, Alert, WeatherCache, Feeder, FeedingLog, WeatherForecast, 
-    Season, HarvestEntry, SeasonHistory, HistorySettings, FeederTelemetry,
+    Season, SeasonDataset, HarvestEntry, SeasonHistory, HistorySettings, FeederTelemetry,
     FeedType, DailyGrowthMetric, GrowthPrediction,
     WeatherPrediction, APIPerformance, ModelRetrainingLog,
 )
@@ -2858,6 +2858,22 @@ class SeasonViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
+    @action(detail=True, methods=['get'])
+    def source_records(self, request, pk=None):
+        """Historical feeding and sampling rows imported for this season."""
+        season = self.get_object()
+        dataset = SeasonDataset.objects.filter(season=season).first()
+        if dataset is None:
+            return Response({'batch_number': None, 'feeding_days': [], 'sampling_rows': [],
+                             'message': 'No imported source records are linked to this season.'})
+        return Response({
+            'batch_number': dataset.batch_number,
+            'feeding_source': dataset.feeding_source,
+            'sampling_source': dataset.sampling_source,
+            'feeding_days': dataset.feeding_days,
+            'sampling_rows': dataset.sampling_rows,
+        })
 
     def perform_destroy(self, instance):
         from django.db import transaction

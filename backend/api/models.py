@@ -796,6 +796,17 @@ class Season(models.Model):
         self.save(update_fields=['total_harvest_kg', 'entry_count', 'harvest_count', 'updated_at'])
 
 
+class SeasonDataset(models.Model):
+    """Source-backed feeding and sampling rows linked to a pond season."""
+    season = models.OneToOneField(Season, on_delete=models.CASCADE, related_name='source_dataset')
+    batch_number = models.PositiveSmallIntegerField()
+    feeding_days = models.JSONField(default=list)
+    sampling_rows = models.JSONField(default=list)
+    feeding_source = models.CharField(max_length=160, blank=True)
+    sampling_source = models.CharField(max_length=160, blank=True)
+    imported_at = models.DateTimeField(auto_now=True)
+
+
 class HarvestEntry(models.Model):
     """A single harvest event within a season."""
     UNIT_CHOICES = [

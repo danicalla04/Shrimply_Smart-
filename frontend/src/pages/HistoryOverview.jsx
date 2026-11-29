@@ -55,6 +55,7 @@ const HistoryOverview = () => {
     const [activeSeason, setActiveSeason] = useState(null)
     const [selectedSeasonId, setSelectedSeasonId] = useState(null)
     const [selectedEntries, setSelectedEntries] = useState([])
+    const [sourceRecords, setSourceRecords] = useState(null)
     const [settings, setSettings] = useState({ harvest_lead_days: 90, harvest_time: '08:00', notification_email: '' })
 
     const [dateISO, setDateISO] = useState(() => new Date().toISOString().slice(0, 10))
@@ -355,9 +356,14 @@ const HistoryOverview = () => {
 
     const handleViewOverview = async (seasonId) => {
         setSelectedSeasonId(seasonId)
+        setSourceRecords(null)
         try {
-            const ents = await seasonApi.getSeasonEntries(seasonId).catch(() => [])
+            const [ents, records] = await Promise.all([
+                seasonApi.getSeasonEntries(seasonId).catch(() => []),
+                seasonApi.getSeasonSourceRecords(seasonId).catch(() => null),
+            ])
             setSelectedEntries(Array.isArray(ents) ? ents : [])
+            setSourceRecords(records)
         } catch {
             setSelectedEntries([])
         }
@@ -823,6 +829,32 @@ const HistoryOverview = () => {
                             <div className="text-lg font-semibold">{selectedSeason.days_active}</div>
                         </div>
                     </div>
+
+                    {sourceRecords && (
+                        <div className="space-y-5 mt-6">
+                            <h3 className="text-lg font-semibold">Batch {sourceRecords.batch_number || 'unlinked'} source records</h3>
+                            <p className="text-sm text-slate-400">{sourceRecords.feeding_source || sourceRecords.message || 'No feeding source'} · {sourceRecords.sampling_source || 'No sampling source'}</p>
+                            <details open className="glass-card rounded-xl p-4">
+                                <summary className="cursor-pointer font-semibold">Daily feeding ({sourceRecords.feeding_days?.length || 0} days)</summary>
+                                <div className="overflow-auto max-h-96 mt-3">
+                                    <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', '06:00', '09:30', '13:00', '16:30', '19:00', 'Total kg', 'Review'].map(h => <th key={h} className="text-left p-2">{h}</th>)}</tr></thead>
+                                        <tbody>{(sourceRecords.feeding_days || []).map((row, i) => <tr key={i} className="border-t border-white/10">
+                                            {[row.date, row.doc, row['06:00_kg'], row['09:30_kg'], row['13:00_kg'], row['16:30_kg'], row['19:00_kg'], row.total_feed_kg, row.quality_flags].map((value, j) => <td key={j} className="p-2 whitespace-nowrap">{value ?? '—'}</td>)}
+                                        </tr>)}</tbody></table>
+                                    {!sourceRecords.feeding_days?.length && <p className="p-2">No historical daily feeding sheet was found for this batch.</p>}
+                                </div>
+                            </details>
+                            <details open className="glass-card rounded-xl p-4">
+                                <summary className="cursor-pointer font-semibold">Shrimp sampling ({sourceRecords.sampling_rows?.length || 0} records)</summary>
+                                <div className="overflow-auto max-h-96 mt-3">
+                                    <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', 'ABW g', 'ADG g/day', 'Biomass kg', 'TFC kg', 'ADF kg', 'Date status', 'Review'].map(h => <th key={h} className="text-left p-2">{h}</th>)}</tr></thead>
+                                        <tbody>{(sourceRecords.sampling_rows || []).map((row, i) => <tr key={i} className="border-t border-white/10">
+                                            {[row.sample_date, row.doc, row.abw_g, row.adg_g_day, row.biomass_kg, row.total_feed_kg, row.avg_daily_feed_kg, row.date_status, row.quality_flags].map((value, j) => <td key={j} className="p-2 whitespace-nowrap">{value ?? '—'}</td>)}
+                                        </tr>)}</tbody></table>
+                                </div>
+                            </details>
+                        </div>
+                    )}
 
                     <h3 className="text-lg font-semibold mb-2">Entries</h3>
                     <div className="space-y-2">
