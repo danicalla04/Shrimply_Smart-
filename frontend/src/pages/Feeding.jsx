@@ -19,6 +19,7 @@ import {
   applyMlTodayFeed
 } from '../services/feeder';
 import { wemosApi } from '../services/wemos';
+import { commandFeedProgress } from '../services/feedingProgress';
 import { getChannelsWebSocketUrl } from '../services/apiConfig';
 import { alertWebSocket } from '../services/alertWebSocket';
 
@@ -656,7 +657,7 @@ export default function Feeding() {
 
   useInterval(() => {
     fetchDispenseSummary().then(setDispenseSummary).catch(() => {});
-  }, 10000);
+  }, activeTab === 'controls' ? 2000 : 10000);
 
   useEffect(() => {
     lastTelemetryRef.current = lastTelemetryTimestamp;
@@ -723,6 +724,11 @@ export default function Feeding() {
   }, [lowFeed, displayPct, state.alertsEnabled, state.alerts_enabled, state.lowFeedAlert, state.low_feed_alert]);
 
   const autoFeedingOn = state.autoEnabled === true || state.auto_enabled === true;
+  const feedProgress = commandFeedProgress(
+    dispenseSummary,
+    state.feedRateGramsPerMinute || DEFAULT_FEED_RATE_GRAMS_PER_MINUTE,
+    now,
+  );
 
   return (
     <div className="p-8">
@@ -879,6 +885,29 @@ export default function Feeding() {
       <div className="space-y-6">
         {activeTab === 'controls' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {feedProgress && (
+              <div className="card p-6 lg:col-span-2" aria-live="polite">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xl font-bold text-cyan-100">Feeding command progress</h3>
+                    <p className="mt-1 text-sm text-cyan-200/70">
+                      {feedProgress.active ? 'Timed feed command in progress' : 'Timed feed command finished'}
+                    </p>
+                  </div>
+                  <span className={`rounded-full px-3 py-1 text-xs font-bold ${feedProgress.active ? 'bg-cyan-500/20 text-cyan-200' : 'bg-emerald-500/20 text-emerald-200'}`}>
+                    {feedProgress.active ? `${feedProgress.secondsRemaining}s remaining` : 'Time complete'}
+                  </span>
+                </div>
+                <div className="mt-5 flex items-baseline gap-2 text-cyan-100">
+                  <strong className="text-3xl font-bold tabular-nums">{feedProgress.estimatedGrams.toLocaleString()} g</strong>
+                  <span className="text-sm text-cyan-200/70">of {feedProgress.targetGrams.toLocaleString()} g requested</span>
+                </div>
+                <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="Estimated feed command progress" aria-valuenow={feedProgress.progressPercent} aria-valuemin="0" aria-valuemax="100">
+                  <div className="h-full rounded-full bg-cyan-400 transition-[width] duration-1000" style={{ width: `${feedProgress.progressPercent}%` }} />
+                </div>
+                <p className="mt-2 text-xs text-cyan-200/60">Estimated from the command time and saved feed rate. The feeder does not measure grams delivered or confirm motor movement.</p>
+              </div>
+            )}
             <div className="card p-6 lg:col-span-2" aria-live="polite">
               <h3 className="text-xl font-bold mb-3">Estimated feed sent to pond</h3>
               <div className="grid gap-4 sm:grid-cols-3">
