@@ -9,6 +9,8 @@ import {
   hopperPercentFromDistance,
   fetchFeederState,
   fetchDispenseSummary,
+  createManualFeedingRecord,
+  deleteFeedingRecord,
   updateFeederSettings,
   toggleAutoFeeding,
   feedOnce,
@@ -27,6 +29,11 @@ function formatFeedDuration(grams, rate) {
   const seconds = Number(grams) * 60 / Number(rate || DEFAULT_FEED_RATE_GRAMS_PER_MINUTE);
   if (!Number.isFinite(seconds) || seconds <= 0) return 'Unavailable';
   return seconds < 60 ? `${Math.round(seconds)} sec` : `${(seconds / 60).toFixed(1)} min`;
+}
+
+function localDateTimeNow() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
 function Toggle({ checked, onChange, label }) {
@@ -83,6 +90,11 @@ export default function Feeding() {
   const [feedingHistory, setFeedingHistory] = useState([]);
   const [feedTotal, setFeedTotal] = useState(0);
   const [dispenseSummary, setDispenseSummary] = useState(null);
+  const [manualAmountKg, setManualAmountKg] = useState('');
+  const [manualRecordedAt, setManualRecordedAt] = useState(localDateTimeNow);
+  const [manualNotes, setManualNotes] = useState('');
+  const [manualRecordSaving, setManualRecordSaving] = useState(false);
+  const [deletingRecordId, setDeletingRecordId] = useState(null);
   const [activeTab, setActiveTab] = useState('controls');
   const [newDailyTime, setNewDailyTime] = useState('08:00');
   const [ultrasonicDistance, setUltrasonicDistance] = useState('NA');
@@ -117,6 +129,61 @@ export default function Feeding() {
   const flash = (msg, type = 'error') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 4000);
+  };
+
+  const refreshFeedingRecords = async () => {
+    const [history, summary] = await Promise.all([
+      fetchFeedingHistory(100),
+      fetchDispenseSummary(),
+    ]);
+    applyFeedingHistory(history);
+    setDispenseSummary(summary);
+  };
+
+  const addManualRecord = async (event) => {
+    event.preventDefault();
+    const kg = Number(manualAmountKg);
+    const grams = Math.round(kg * 1000);
+    const recordedAt = new Date(manualRecordedAt);
+    if (!Number.isFinite(kg) || !Number.isInteger(grams) || grams < 1 || grams > 200000) {
+      flash('Enter a feed amount from 0.001 to 200 kg.');
+      return;
+    }
+    if (Number.isNaN(recordedAt.getTime())) {
+      flash('Choose a valid feeding date and time.');
+      return;
+    }
+    setManualRecordSaving(true);
+    try {
+      await createManualFeedingRecord({
+        portion_grams: grams,
+        recorded_at: recordedAt.toISOString(),
+        notes: manualNotes,
+      });
+      await refreshFeedingRecords();
+      setManualAmountKg('');
+      setManualRecordedAt(localDateTimeNow());
+      setManualNotes('');
+      flash('Manual feeding record added', 'success');
+    } catch (error) {
+      flash(error.message || 'Could not add feeding record');
+    } finally {
+      setManualRecordSaving(false);
+    }
+  };
+
+  const removeFeedingRecord = async (feed) => {
+    if (!window.confirm(`Delete this ${feed.portion_grams} g feeding record? This will not stop or reverse a feeder command.`)) return;
+    setDeletingRecordId(feed.id);
+    try {
+      await deleteFeedingRecord(feed.id);
+      await refreshFeedingRecords();
+      flash('Feeding record deleted', 'success');
+    } catch (error) {
+      flash(error.message || 'Could not delete feeding record');
+    } finally {
+      setDeletingRecordId(null);
+    }
   };
 
   // Portion per feed is stored in the backend as whole grams (machine
@@ -477,7 +544,7 @@ export default function Feeding() {
       try {
         const [feederState, history, summary] = await Promise.all([
           fetchFeederState(),
-          fetchFeedingHistory(20),
+          fetchFeedingHistory(100),
           fetchDispenseSummary().catch(() => null)
         ]);
         setState(feederState);
@@ -529,7 +596,7 @@ export default function Feeding() {
 
             if (data.type === 'feeding_log') {
               fetchDispenseSummary().then(setDispenseSummary).catch(() => {});
-              fetchFeedingHistory(20).then(applyFeedingHistory).catch(() => {});
+              fetchFeedingHistory(100).then(applyFeedingHistory).catch(() => {});
               return;
             }
 
@@ -642,7 +709,7 @@ export default function Feeding() {
         setState(updatedState);
         // Refresh history every other tick (~60 seconds)
         if (now % 60000 < 30000) {
-          const history = await fetchFeedingHistory(20);
+          const history = await fetchFeedingHistory(100);
           applyFeedingHistory(history);
         }
       }
@@ -658,6 +725,16 @@ export default function Feeding() {
   useInterval(() => {
     fetchDispenseSummary().then(setDispenseSummary).catch(() => {});
   }, activeTab === 'controls' ? 2000 : 10000);
+
+  useInterval(() => {
+    fetchFeedingHistory(100).then(applyFeedingHistory).catch(() => {});
+  }, activeTab === 'history' ? 10000 : null);
+
+  useEffect(() => {
+    if (activeTab === 'history') {
+      fetchFeedingHistory(100).then(applyFeedingHistory).catch(() => {});
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     lastTelemetryRef.current = lastTelemetryTimestamp;
@@ -909,13 +986,13 @@ export default function Feeding() {
               </div>
             )}
             <div className="card p-6 lg:col-span-2" aria-live="polite">
-              <h3 className="text-xl font-bold mb-3">Estimated feed sent to pond</h3>
+              <h3 className="text-xl font-bold mb-3">Recorded feed amounts</h3>
               <div className="grid gap-4 sm:grid-cols-3">
                 <div><p className="text-sm text-cyan-200/70">Today</p><p className="text-3xl font-bold text-cyan-100">{dispenseSummary ? `${(Number(dispenseSummary.today_grams) / 1000).toFixed(3)} kg` : 'Loading...'}</p></div>
-                <div><p className="text-sm text-cyan-200/70">Last feeding command</p><p className="text-2xl font-bold text-cyan-100">{dispenseSummary?.last_grams != null ? `${Number(dispenseSummary.last_grams).toLocaleString()} g` : 'None yet'}</p>{dispenseSummary?.last_at && <p className="mt-1 text-xs text-cyan-200/60">{new Date(dispenseSummary.last_at).toLocaleString()}</p>}</div>
+                <div><p className="text-sm text-cyan-200/70">Latest feeding record</p><p className="text-2xl font-bold text-cyan-100">{dispenseSummary?.last_grams != null ? `${Number(dispenseSummary.last_grams).toLocaleString()} g` : 'None yet'}</p>{dispenseSummary?.last_at && <p className="mt-1 text-xs text-cyan-200/60">{new Date(dispenseSummary.last_at).toLocaleString()}</p>}</div>
                 <div><p className="text-sm text-cyan-200/70">All recorded feed</p><p className="text-2xl font-bold text-cyan-100">{dispenseSummary ? `${(Number(dispenseSummary.total_grams) / 1000).toFixed(3)} kg` : 'Loading...'}</p></div>
               </div>
-              <p className="mt-3 text-xs text-cyan-200/60">Updates when a feeding command is recorded. Grams are estimated from saved feed amounts; a load cell is needed to measure what physically reaches the pond.</p>
+              <p className="mt-3 text-xs text-cyan-200/60">Totals include feeder commands and manual entries. A load cell is needed to measure what physically reaches the pond.</p>
             </div>
             {/* Auto Mode Toggle */}
             <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-white via-green-50 to-emerald-50 p-6 shadow-lg border border-green-100">
@@ -1352,6 +1429,36 @@ export default function Feeding() {
                 </button>
               </div>
             </div>
+            {!autoFeedingOn && privileges.create && (
+              <form onSubmit={addManualRecord} className="relative z-10 mb-6 rounded-xl border border-blue-200 bg-blue-50 p-4">
+                <h4 className="text-lg font-bold text-slate-800">Add manual feeding record</h4>
+                <p className="mt-1 text-sm text-slate-600">Record feed you gave manually. This does not start the feeder or change its saved feed level.</p>
+                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                  <label className="text-sm font-semibold text-slate-700">
+                    Amount (kg)
+                    <input type="number" min="0.001" max="200" step="0.001" required value={manualAmountKg}
+                      onChange={(event) => setManualAmountKg(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                  </label>
+                  <label className="text-sm font-semibold text-slate-700">
+                    Date and time fed
+                    <input type="datetime-local" required value={manualRecordedAt}
+                      onChange={(event) => setManualRecordedAt(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                  </label>
+                  <label className="text-sm font-semibold text-slate-700 md:col-span-2">
+                    Notes (optional)
+                    <input type="text" maxLength={500} value={manualNotes}
+                      onChange={(event) => setManualNotes(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2" />
+                  </label>
+                </div>
+                <button type="submit" disabled={manualRecordSaving}
+                  className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
+                  {manualRecordSaving ? 'Saving...' : 'Add record'}
+                </button>
+              </form>
+            )}
             <div className="space-y-3 max-h-[600px] overflow-y-auto relative z-10 custom-scrollbar pr-2">
               {feedingHistory.length === 0 ? (
                 <div className="text-center py-16">
@@ -1360,8 +1467,8 @@ export default function Feeding() {
                   <div className="text-slate-400 text-sm mt-2">{t('startFeedingToSeeHistory')}</div>
                 </div>
               ) : (
-                feedingHistory.map((feed, index) => (
-                  <div key={index} className="group relative overflow-hidden flex items-center justify-between p-4 bg-white rounded-xl shadow-sm hover:shadow-md border border-slate-200 hover:border-blue-300 transition-all">
+                feedingHistory.map((feed) => (
+                  <div key={feed.id} className="group relative overflow-hidden flex items-center justify-between gap-3 p-4 bg-white rounded-xl shadow-sm hover:shadow-md border border-slate-200 hover:border-blue-300 transition-all">
                     <div className="absolute inset-0 bg-gradient-to-r from-blue-500/0 to-cyan-500/0 group-hover:from-blue-500/5 group-hover:to-cyan-500/5 transition-all"></div>
                     <div className="flex items-center relative z-10">
                       <div className={`w-12 h-12 rounded-xl mr-4 flex items-center justify-center shadow-md ${feed.feed_type === 'manual' ? 'bg-gradient-to-br from-blue-500 to-blue-600' :
@@ -1377,20 +1484,29 @@ export default function Feeding() {
                       <div>
                         <div className="font-bold text-lg text-slate-800">{feed.portion_grams}{t('gFed')}</div>
                         <div className="text-sm text-slate-500 font-medium">
-                          {feed.feed_type.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                          {feed.is_manual_entry ? 'Manual Entry' : feed.feed_type.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
                         </div>
                         {feed.notes && (
                           <div className="text-xs text-slate-400 mt-1 max-w-md truncate" title={feed.notes}>{feed.notes}</div>
                         )}
                       </div>
                     </div>
-                    <div className="text-right relative z-10">
-                      <div className="text-sm font-bold text-slate-700">
-                        {new Date(feed.timestamp).toLocaleDateString()}
+                    <div className="flex shrink-0 items-center gap-3 relative z-10">
+                      <div className="text-right">
+                        <div className="text-sm font-bold text-slate-700">
+                          {new Date(feed.timestamp).toLocaleDateString()}
+                        </div>
+                        <div className="text-xs text-slate-500 font-medium">
+                          {new Date(feed.timestamp).toLocaleTimeString()}
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-500 font-medium">
-                        {new Date(feed.timestamp).toLocaleTimeString()}
-                      </div>
+                      {privileges.delete && (
+                        <button type="button" disabled={deletingRecordId === feed.id}
+                          onClick={() => removeFeedingRecord(feed)}
+                          className="rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60">
+                          {deletingRecordId === feed.id ? 'Deleting...' : 'Delete'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))

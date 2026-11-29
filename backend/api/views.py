@@ -6,6 +6,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated, IsAuthenticate
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.contrib.auth.models import User
 from .models import (
     SensorReading, Threshold, SensorCalibration, Alert, WeatherCache, Feeder, FeedingLog, WeatherForecast, 
@@ -1344,22 +1345,78 @@ class FeederViewSet(viewsets.ModelViewSet):
         except Exception as e:
             return Response({'error': str(e)}, status=500)
 
+    @action(detail=False, methods=['post'], url_path='manual-record')
+    def manual_record(self, request):
+        """Record feed placed manually without commanding the servo."""
+        feeder = self.get_queryset().first()
+        if feeder.auto_enabled:
+            return Response({'error': 'Turn off auto feeding before adding a manual record.'}, status=409)
+
+        try:
+            grams = int(request.data.get('portion_grams'))
+        except (TypeError, ValueError):
+            return Response({'error': 'Enter a valid amount in grams.'}, status=400)
+        if not 1 <= grams <= 200000:
+            return Response({'error': 'Amount must be between 1 and 200,000 grams.'}, status=400)
+
+        recorded_at = parse_datetime(str(request.data.get('recorded_at') or ''))
+        if recorded_at is None:
+            return Response({'error': 'Enter a valid feeding date and time.'}, status=400)
+        if timezone.is_naive(recorded_at):
+            recorded_at = timezone.make_aware(recorded_at)
+        if recorded_at > timezone.now() + timedelta(minutes=5):
+            return Response({'error': 'Feeding date cannot be in the future.'}, status=400)
+
+        notes = str(request.data.get('notes') or '').strip()
+        if len(notes) > 500:
+            return Response({'error': 'Notes must be 500 characters or fewer.'}, status=400)
+
+        log = FeedingLog.objects.create(
+            feeder=feeder,
+            timestamp=recorded_at,
+            feed_type='manual',
+            is_manual_entry=True,
+            portion_grams=grams,
+            capacity_before=feeder.capacity_current,
+            capacity_after=feeder.capacity_current,
+            notes=f'Manual record: {notes}' if notes else 'Manual record',
+        )
+        return Response(FeedingLogSerializer(log).data, status=201)
+
+    @action(detail=False, methods=['delete'], url_path=r'feeding-history/(?P<record_id>[^/.]+)')
+    def delete_feeding_record(self, request, record_id=None):
+        """Remove a history entry; never change a running servo command."""
+        try:
+            record_id = int(record_id)
+        except (TypeError, ValueError):
+            return Response({'error': 'Feeding record not found.'}, status=404)
+        feeder = self.get_queryset().first()
+        log = FeedingLog.objects.filter(feeder=feeder, pk=record_id).first()
+        if log is None:
+            return Response({'error': 'Feeding record not found.'}, status=404)
+        log.delete()
+        return Response(status=204)
+
     @action(detail=False, methods=['get'])
     def dispense_summary(self, request):
-        """Grams requested by feeding commands, not measured by a load cell."""
+        """Recorded feed amounts, including manual entries and feeder commands."""
         feeder = self.queryset.first()
         if feeder is None:
-            return Response({'today_grams': 0, 'total_grams': 0, 'last_grams': None, 'last_at': None, 'count_today': 0})
+            return Response({'today_grams': 0, 'total_grams': 0, 'last_grams': None, 'last_at': None,
+                             'last_command_grams': None, 'last_command_at': None, 'count_today': 0})
         logs = feeder.feeding_logs.exclude(notes__startswith='Applied ML today feed plan:').exclude(notes__startswith='Servo feed:')
         today_logs = logs.filter(timestamp__date=timezone.localdate())
         latest = logs.first()
+        last_command = logs.filter(is_manual_entry=False).first()
         return Response({
             'today_grams': today_logs.aggregate(total=Sum('portion_grams'))['total'] or 0,
             'total_grams': logs.aggregate(total=Sum('portion_grams'))['total'] or 0,
             'last_grams': latest.portion_grams if latest else None,
             'last_at': latest.timestamp.isoformat() if latest else None,
+            'last_command_grams': last_command.portion_grams if last_command else None,
+            'last_command_at': last_command.timestamp.isoformat() if last_command else None,
             'count_today': today_logs.count(),
-            'basis': 'estimated_from_commands',
+            'basis': 'recorded_feed_amounts',
         })
 
     @action(detail=False, methods=['get'])

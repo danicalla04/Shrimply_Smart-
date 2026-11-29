@@ -1,8 +1,8 @@
 // The feeder has no load cell. This estimates progress from a recorded feed
 // command, its requested amount, and the configured grams-per-minute rate.
 export function commandFeedProgress(summary, gramsPerMinute, nowMs = Date.now()) {
-  const targetGrams = Number(summary?.last_grams)
-  const startedAtMs = Date.parse(summary?.last_at || '')
+  const targetGrams = Number(summary?.last_command_grams)
+  const startedAtMs = Date.parse(summary?.last_command_at || '')
   const rate = Number(gramsPerMinute)
   if (!Number.isFinite(targetGrams) || targetGrams <= 0 ||
       !Number.isFinite(startedAtMs) || !Number.isFinite(rate) || rate <= 0) {

@@ -136,6 +136,26 @@ export async function fetchDispenseSummary() {
   return response?.data || response
 }
 
+export async function createManualFeedingRecord({ portion_grams, recorded_at, notes }) {
+  const response = await authService.apiCall(`${API_BASE}/feeder/manual-record/`, {
+    method: 'POST',
+    body: JSON.stringify({ portion_grams, recorded_at, notes }),
+  })
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Could not add feeding record')
+  return data
+}
+
+export async function deleteFeedingRecord(recordId) {
+  const response = await authService.apiCall(`${API_BASE}/feeder/feeding-history/${recordId}/`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(data.error || 'Could not delete feeding record')
+  }
+}
+
 export async function toggleAutoFeeding(enabled) {
   try {
     const response = await authService.apiCall(`${API_BASE}/feeder/toggle_auto/`, {

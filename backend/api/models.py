@@ -492,7 +492,8 @@ class FeedType(models.Model):
 class FeedingLog(models.Model):
     feeder = models.ForeignKey(Feeder, on_delete=models.CASCADE, related_name='feeding_logs')
     feed_product = models.ForeignKey(FeedType, on_delete=models.SET_NULL, null=True, blank=True, related_name='feeding_logs', help_text='Specific feed product used')
-    timestamp = models.DateTimeField(auto_now_add=True)
+    timestamp = models.DateTimeField(default=timezone.now)
+    is_manual_entry = models.BooleanField(default=False)
     feed_type = models.CharField(max_length=20, choices=[
         ('scheduled', 'Scheduled Auto Feed'),
         ('manual', 'Manual Feed'),

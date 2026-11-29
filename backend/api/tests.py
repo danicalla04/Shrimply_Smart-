@@ -54,6 +54,85 @@ class FeederLiveTelemetryTests(APITestCase):
         self.assertEqual(self.client.get(reverse('latest_feeder_telemetry')).data['distance_cm'], 24.5)
 
 
+class ManualFeedingRecordTests(APITestCase):
+    def setUp(self):
+        from .models import Feeder
+
+        self.admin = User.objects.create_user('feed_record_admin', password='example-password', is_staff=True)
+        self.reader = User.objects.create_user('feed_record_reader', password='example-password')
+        self.feeder = Feeder.objects.create(auto_enabled=False, capacity_current=1000)
+        self.client.force_authenticate(self.admin)
+
+    def test_manual_record_uses_selected_time_without_running_feeder(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import FeederTelemetry, FeedingLog
+
+        fed_at = timezone.now() - timedelta(days=1)
+        response = self.client.post('/api/feeder/manual-record/', {
+            'portion_grams': 250, 'recorded_at': fed_at.isoformat(), 'notes': 'Hand fed pond',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 201)
+        record = FeedingLog.objects.get(pk=response.data['id'])
+        self.assertEqual(record.feed_type, 'manual')
+        self.assertTrue(record.is_manual_entry)
+        self.assertEqual(record.portion_grams, 250)
+        self.assertAlmostEqual((record.timestamp - fed_at).total_seconds(), 0, places=3)
+        self.assertIn('Hand fed pond', record.notes)
+        self.assertEqual(FeederTelemetry.objects.count(), 0)
+        self.feeder.refresh_from_db()
+        self.assertEqual(self.feeder.capacity_current, 1000)
+
+        summary = self.client.get('/api/feeder/dispense_summary/').data
+        self.assertEqual(summary['total_grams'], 250)
+        self.assertIsNone(summary['last_command_at'])
+        self.assertEqual(summary['basis'], 'recorded_feed_amounts')
+
+    def test_manual_record_requires_manual_mode_and_create_privilege(self):
+        from django.utils import timezone
+        from .models import FeedingLog
+
+        payload = {'portion_grams': 100, 'recorded_at': timezone.now().isoformat()}
+        self.feeder.auto_enabled = True
+        self.feeder.save(update_fields=['auto_enabled'])
+        self.assertEqual(self.client.post('/api/feeder/manual-record/', payload, format='json').status_code, 409)
+        self.feeder.auto_enabled = False
+        self.feeder.save(update_fields=['auto_enabled'])
+
+        self.client.force_authenticate(self.reader)
+        self.assertEqual(self.client.post('/api/feeder/manual-record/', payload, format='json').status_code, 403)
+        self.assertEqual(FeedingLog.objects.count(), 0)
+
+    def test_delete_record_refreshes_totals_and_requires_delete_privilege(self):
+        from .models import FeedingLog
+
+        record = FeedingLog.objects.create(
+            feeder=self.feeder, feed_type='scheduled', portion_grams=180,
+            capacity_before=1000, capacity_after=820, notes='Auto feeding command',
+        )
+        url = f'/api/feeder/feeding-history/{record.pk}/'
+        self.client.force_authenticate(self.reader)
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertFalse(FeedingLog.objects.filter(pk=record.pk).exists())
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertEqual(self.client.get('/api/feeder/dispense_summary/').data['total_grams'], 0)
+        self.feeder.refresh_from_db()
+        self.assertEqual(self.feeder.capacity_current, 1000)
+
+    def test_invalid_manual_record_is_rejected(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import FeedingLog
+
+        url = '/api/feeder/manual-record/'
+        self.assertEqual(self.client.post(url, {'portion_grams': 0, 'recorded_at': timezone.now().isoformat()}, format='json').status_code, 400)
+        self.assertEqual(self.client.post(url, {'portion_grams': 100, 'recorded_at': (timezone.now() + timedelta(days=1)).isoformat()}, format='json').status_code, 400)
+        self.assertEqual(FeedingLog.objects.count(), 0)
+
+
 class AccountCreationTests(APITestCase):
     def setUp(self):
         self.admin = User.objects.create_user('account_admin', password='Admin-Example-7482', is_staff=True)
@@ -1088,7 +1167,8 @@ class FeederDailyPortionTests(APITestCase):
         self.assertEqual(response.data['today_grams'], 175)
         self.assertEqual(response.data['total_grams'], 175)
         self.assertEqual(response.data['count_today'], 2)
-        self.assertEqual(response.data['basis'], 'estimated_from_commands')
+        self.assertEqual(response.data['basis'], 'recorded_feed_amounts')
+        self.assertEqual(response.data['last_command_grams'], 25)
 
     def test_saved_low_capacity_appears_in_alert_panel_without_live_level(self):
         from unittest.mock import patch
