@@ -16,7 +16,7 @@ from .import_season_dataset import DATA_FILE, start_date_for
 
 
 class Command(BaseCommand):
-    help = 'Back up Ponds history, then replace it with Batch 1 through Batch 15'
+    help = 'Back up Ponds history, then replace it with Batch 1 through Batch 16'
 
     def add_arguments(self, parser):
         parser.add_argument('--dry-run', action='store_true')
@@ -24,12 +24,12 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         data = json.loads(DATA_FILE.read_text(encoding='utf-8'))
-        if set(data) != {str(n) for n in range(1, 16)}:
-            raise CommandError('Source package must contain exactly Batch 1 through Batch 15')
-        starts = {n: start_date_for(data[str(n)]) for n in range(1, 16)}
+        if set(data) != {str(n) for n in range(1, 17)}:
+            raise CommandError('Source package must contain exactly Batch 1 through Batch 16')
+        starts = {n: start_date_for(data[str(n)]) for n in range(1, 17)}
         existing = list(Season.objects.values_list('name', flat=True))
         self.stdout.write(f'Existing Ponds seasons: {len(existing)} ({", ".join(existing)})')
-        self.stdout.write('Replacement: Batch 1 through Batch 15; Batch 15 active')
+        self.stdout.write('Replacement: Batch 1 through Batch 16; Batch 16 active')
         self.stdout.write(f'Source rows: {sum(len(v["feeding_days"]) for v in data.values())} feeding days; '
                           f'{sum(len(v["sampling_rows"]) for v in data.values())} samples')
         if options['dry_run']:
@@ -54,7 +54,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             SeasonHistory.objects.all().delete()
             Season.objects.all().delete()
-            for number in range(1, 16):
+            for number in range(1, 17):
                 batch = data[str(number)]
                 samples = sorted(batch['sampling_rows'],
                                  key=lambda row: (row.get('sample_date') is None, row.get('sample_date') or '9999',
@@ -70,10 +70,10 @@ class Command(BaseCommand):
                 stock = Counter(stocks).most_common(1)[0][0] if stocks else 0
                 season = Season.objects.create(
                     name=f'Batch {number}', start_date=starts[number],
-                    end_date=None if number == 15 else end_date,
-                    is_active=number == 15,
+                    end_date=None if number == 16 else date.fromisoformat(batch['end_date']) if batch.get('end_date') else end_date,
+                    is_active=number == 16,
                     initial_shrimp_quantity=stock,
-                    current_shrimp_quantity=stock,
+                    current_shrimp_quantity=batch.get('final_shrimp_quantity') or stock,
                     average_shrimp_weight_grams=max(weights)[1] if weights else 0,
                     notes=f'Imported from source Batch {number}. Sampling dates marked estimated or conflicting require review.',
                 )
@@ -90,4 +90,4 @@ class Command(BaseCommand):
                     cost_source=batch.get('cost_source', '')[:320],
                 )
                 season.recompute_totals()
-        self.stdout.write(self.style.SUCCESS('Ponds now contains Batch 1 through Batch 15.'))
+        self.stdout.write(self.style.SUCCESS('Ponds now contains Batch 1 through Batch 16.'))

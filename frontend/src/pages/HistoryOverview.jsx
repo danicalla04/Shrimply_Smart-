@@ -818,12 +818,12 @@ const HistoryOverview = () => {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                         <div className="glass-card rounded-2xl p-4">
-                            <div className="text-slate-400">Harvests</div>
+                            <div className="text-slate-400">Dated harvest entries</div>
                             <div className="text-lg font-semibold">{selectedSeason.harvest_count}</div>
                         </div>
                         <div className="glass-card rounded-2xl p-4">
                             <div className="text-slate-400">Avg per Harvest</div>
-                            <div className="text-lg font-semibold">{formatAmount(selectedSeason.harvest_count > 0 ? selectedSeason.total_harvest_kg / selectedSeason.harvest_count : 0)}</div>
+                            <div className="text-lg font-semibold">{selectedSeason.harvest_count > 0 ? formatAmount(selectedSeason.total_harvest_kg / selectedSeason.harvest_count) : '—'}</div>
                         </div>
                         <div className="glass-card rounded-2xl p-4">
                             <div className="text-slate-400">Days Active</div>
@@ -834,6 +834,8 @@ const HistoryOverview = () => {
                     {sourceRecords && (
                         <div className="space-y-5 mt-6">
                             <h3 className="text-lg font-semibold">Batch {sourceRecords.batch_number || 'unlinked'} source records</h3>
+                            {sourceRecords.batch_number === 15 && <p className="text-sm text-slate-300">Completed Batch 15: stocked May 30, 2026, first feed May 31, and close harvest August 21. Total harvest: 5,581 kg from the production workbook.</p>}
+                            {sourceRecords.batch_number === 16 && <p className="text-sm text-amber-300">Current Batch 16 starts September 18, 2026, inferred from its October 17 sampling at DOC 30. The sampling source is still labeled BATCH15; its later dates and stock count distinguish this cycle.</p>}
                             <p className="text-sm text-slate-400">{sourceRecords.feeding_source || sourceRecords.message || 'No feeding source'} · {sourceRecords.sampling_source || 'No sampling source'}</p>
                             <details open className="glass-card rounded-xl p-4">
                                 <summary className="cursor-pointer font-semibold">This season's records ({(sourceRecords.all_records || []).filter(row => row.date).length})</summary>

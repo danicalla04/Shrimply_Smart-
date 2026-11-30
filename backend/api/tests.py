@@ -1303,7 +1303,7 @@ class FeederRateRecalibrationTests(APITestCase):
 
 
 class SeasonDatasetImportTests(APITestCase):
-    def test_replace_pond_seasons_backs_up_then_creates_only_fifteen_batches(self):
+    def test_replace_pond_seasons_backs_up_then_creates_sixteen_batches(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from django.core.management import call_command
@@ -1317,17 +1317,20 @@ class SeasonDatasetImportTests(APITestCase):
             backups = list(Path(folder).glob('pond-seasons-*.json'))
             self.assertEqual(len(backups), 1)
             self.assertIn('s11', backups[0].read_text(encoding='utf-8'))
-        self.assertEqual(Season.objects.count(), 15)
-        self.assertEqual(SeasonDataset.objects.count(), 15)
+        self.assertEqual(Season.objects.count(), 16)
+        self.assertEqual(SeasonDataset.objects.count(), 16)
         self.assertFalse(Season.objects.filter(name='s11').exists())
         self.assertEqual(SeasonHistory.objects.count(), 0)
         self.assertEqual(HarvestEntry.objects.count(), 0)
-        self.assertEqual(list(Season.objects.filter(is_active=True).values_list('name', flat=True)), ['Batch 15'])
+        self.assertEqual(list(Season.objects.filter(is_active=True).values_list('name', flat=True)), ['Batch 16'])
+        self.assertEqual(Season.objects.get(name='Batch 15').total_harvest_kg, 5581)
+        self.assertEqual(str(Season.objects.get(name='Batch 15').end_date), '2026-08-21')
+        self.assertEqual(Season.objects.get(name='Batch 15').current_shrimp_quantity, 241844)
         self.assertEqual(Season.objects.get(name='Batch 8').total_harvest_kg, 4890)
         self.assertEqual(Season.objects.get(name='Batch 1').total_harvest_kg, 0)
-        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1000)
-        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 121)
-        self.assertEqual(sum(len(d.water_days) for d in SeasonDataset.objects.all()), 995)
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1080)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 130)
+        self.assertEqual(sum(len(d.water_days) for d in SeasonDataset.objects.all()), 1077)
 
     def test_existing_eleven_seasons_keep_their_harvests_and_only_missing_batches_are_added(self):
         from django.core.management import call_command
@@ -1340,8 +1343,8 @@ class SeasonDatasetImportTests(APITestCase):
                     for i, start in enumerate(starts, 1)]
         entry = HarvestEntry.objects.create(season=existing[0], date='2022-06-03', amount=4680, unit='kg')
         call_command('import_season_dataset', verbosity=0)
-        self.assertEqual(Season.objects.count(), 16)
-        self.assertEqual(SeasonDataset.objects.count(), 15)
+        self.assertEqual(Season.objects.count(), 17)
+        self.assertEqual(SeasonDataset.objects.count(), 16)
         self.assertEqual(SeasonDataset.objects.get(batch_number=2).season_id, existing[0].pk)
         self.assertTrue(HarvestEntry.objects.filter(pk=entry.pk).exists())
         self.assertFalse(SeasonDataset.objects.filter(season=existing[-1]).exists())
@@ -1351,30 +1354,54 @@ class SeasonDatasetImportTests(APITestCase):
         from .models import Season, SeasonDataset
 
         call_command('import_season_dataset', verbosity=0)
-        self.assertEqual(SeasonDataset.objects.count(), 15)
-        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1000)
-        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 121)
+        self.assertEqual(SeasonDataset.objects.count(), 16)
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1080)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 130)
         count = Season.objects.count()
         call_command('import_season_dataset', verbosity=0)
         self.assertEqual(Season.objects.count(), count)
-        self.assertEqual(SeasonDataset.objects.count(), 15)
+        self.assertEqual(SeasonDataset.objects.count(), 16)
         batch_15 = SeasonDataset.objects.get(batch_number=15)
-        self.assertEqual(str(batch_15.season.start_date), '2026-09-18')
-        self.assertEqual(len(batch_15.sampling_rows), 7)
-        self.assertEqual(batch_15.feeding_days, [])
-        self.assertEqual(batch_15.water_days, [])
-        self.assertEqual(len(batch_15.all_records), 7)
-        self.assertEqual(batch_15.all_records[0]['date'], '2026-10-17')
-        self.assertEqual(len(batch_15.archived_records), 113)
-        self.assertEqual(batch_15.archived_records[0]['date'], '2026-05-31')
-        self.assertTrue(any(row.get('remarks') for row in batch_15.archived_records))
+        self.assertEqual(str(batch_15.season.start_date), '2026-05-30')
+        self.assertEqual(str(batch_15.season.end_date), '2026-08-21')
+        self.assertEqual(len(batch_15.sampling_rows), 9)
+        self.assertEqual(batch_15.feeding_days[0]['date'], '2026-05-31')
+        self.assertEqual(len(batch_15.water_days), 82)
+        self.assertEqual(batch_15.season.total_harvest_kg, 5581)
+        self.assertEqual(batch_15.season.current_shrimp_quantity, 241844)
+        batch_16 = SeasonDataset.objects.get(batch_number=16)
+        self.assertEqual(str(batch_16.season.start_date), '2026-09-18')
+        self.assertEqual(len(batch_16.sampling_rows), 7)
+        self.assertEqual(batch_16.feeding_days, [])
+        self.assertEqual(batch_16.all_records[0]['date'], '2026-10-17')
 
         self.client.force_authenticate(User.objects.create_user('dataset_admin', is_staff=True))
         response = self.client.get(f'/api/seasons/{batch_15.season_id}/source_records/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['batch_number'], 15)
-        self.assertEqual(len(response.data['water_days']), 0)
-        self.assertEqual(len(response.data['archived_records']), 113)
+        self.assertEqual(len(response.data['water_days']), 82)
+        self.assertEqual(len(response.data['archived_records']), 0)
+
+    def test_split_preserves_active_season_and_is_idempotent(self):
+        from django.core.management import call_command
+        from .models import HarvestEntry, Season, SeasonDataset
+
+        active = Season.objects.create(name='Batch 15', start_date='2026-05-31', is_active=True)
+        SeasonDataset.objects.create(season=active, batch_number=15)
+        entry = HarvestEntry.objects.create(season=active, date='2026-11-29', amount=30, unit='kg')
+        call_command('split_batch15_into_batch16', verbosity=0)
+        active.refresh_from_db()
+        self.assertEqual(active.name, 'Batch 16')
+        self.assertTrue(active.is_active)
+        self.assertEqual(str(active.start_date), '2026-09-18')
+        self.assertTrue(HarvestEntry.objects.filter(pk=entry.pk, season=active).exists())
+        self.assertEqual(SeasonDataset.objects.get(batch_number=16).season_id, active.pk)
+        historical = SeasonDataset.objects.get(batch_number=15).season
+        self.assertFalse(historical.is_active)
+        self.assertEqual(historical.total_harvest_kg, 5581)
+        call_command('split_batch15_into_batch16', verbosity=0)
+        self.assertEqual(Season.objects.count(), 16)
+        self.assertEqual(SeasonDataset.objects.count(), 16)
 
     def test_source_harvest_sync_restores_chart_totals_without_creating_events(self):
         from django.core.management import call_command

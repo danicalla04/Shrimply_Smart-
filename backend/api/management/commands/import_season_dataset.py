@@ -15,12 +15,8 @@ DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'season_records.json'
 
 
 def start_date_for(batch):
-    if batch.get('sampling_rows') and str(batch['sampling_rows'][0].get('batch')) == '15':
-        accepted = [date.fromisoformat(row['sample_date']) - timedelta(days=int(row['doc']) - 1)
-                    for row in batch['sampling_rows'] if row.get('sample_date') and row.get('doc')
-                    and row.get('date_status') == 'accepted']
-        if accepted:
-            return Counter(accepted).most_common(1)[0][0]
+    if batch.get('start_date'):
+        return date.fromisoformat(batch['start_date'])
     days = batch['feeding_days']
     if days:
         first = min(days, key=lambda row: row['doc'])
@@ -46,7 +42,11 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         data = json.loads(DATA_FILE.read_text(encoding='utf-8'))
-        for number in range(1, 16):
+        if (not options['dry_run'] and '16' in data and
+                SeasonDataset.objects.filter(batch_number=15, season__is_active=True).exists() and
+                not SeasonDataset.objects.filter(batch_number=16).exists()):
+            raise CommandError('Active Batch 15 needs to be moved to Batch 16 first; run split_batch15_into_batch16')
+        for number in range(1, 17):
             batch = data[str(number)]
             start = start_date_for(batch)
             dataset_match = SeasonDataset.objects.filter(batch_number=number).select_related('season').first()
@@ -69,22 +69,26 @@ class Command(BaseCommand):
             if options['dry_run']:
                 continue
             with transaction.atomic():
+                if season is not None and batch.get('start_date') and season.start_date != start:
+                    season.start_date = start
+                    season.save(update_fields=['start_date'])
                 if season is None:
                     sample_dates = [date.fromisoformat(row['sample_date']) for row in batch['sampling_rows']
                                     if row.get('sample_date')]
                     feed_dates = [date.fromisoformat(row['date']) for row in batch['feeding_days']
                                   if row.get('date')]
                     end = max(sample_dates + feed_dates) if sample_dates or feed_dates else start
-                    current = number == 15 and not Season.objects.filter(is_active=True).exists()
+                    current = number == 16 and not Season.objects.filter(is_active=True).exists()
                     stocks = [int(float(row['stocked_pcs'])) for row in batch['sampling_rows']
                               if row.get('stocked_pcs') and 0 < float(row['stocked_pcs']) <= 1000000]
                     weights = [(int(row['doc']), float(row['abw_g'])) for row in batch['sampling_rows']
                                if row.get('abw_g') and 0 < float(row['abw_g']) <= 50 and row.get('doc')]
                     season = Season.objects.create(
                         name=f'Batch {number}', start_date=start,
-                        end_date=None if current else end, is_active=current,
+                        end_date=None if current else date.fromisoformat(batch['end_date']) if batch.get('end_date') else end,
                         initial_shrimp_quantity=Counter(stocks).most_common(1)[0][0] if stocks else 0,
-                        current_shrimp_quantity=Counter(stocks).most_common(1)[0][0] if stocks else 0,
+                        current_shrimp_quantity=batch.get('final_shrimp_quantity') or
+                            (Counter(stocks).most_common(1)[0][0] if stocks else 0),
                         average_shrimp_weight_grams=max(weights)[1] if weights else 0,
                         notes=f'Source batch {number}; feeding and sampling records available in Season Overview.',
                     )
