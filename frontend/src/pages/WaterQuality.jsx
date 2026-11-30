@@ -227,13 +227,13 @@ export default function WaterQuality() {
       <h1 className="aq-title">Water Quality</h1>
       <p className="aq-sub mb-5">
         {showWorkbook
-          ? `Viewing dataofsensor.xlsx test readings. Last workbook time: ${workbookLatest ? new Date(workbookLatest.timestamp).toLocaleString() : 'none'}. These are not live sensor measurements and do not affect alerts or hardware.`
+          ? `Viewing ${testHistory.source || 'imported workbook data'}. Last workbook time: ${workbookLatest ? new Date(workbookLatest.timestamp).toLocaleString() : 'none'}. These readings do not affect alerts or hardware.`
           : `Live sensors. Last reading: ${stamp ? new Date(stamp).toLocaleString() : 'none yet'}. Overall: ${!sensorOnline ? 'N/A OFFLINE' : overall.title}${history.length ? ` · ${history.length} recent packets shown` : ' · no packets in this window'}`}
       </p>
 
       {!!testHistory?.count && <div className="flex flex-wrap gap-2 mb-4" aria-label="Water quality data source">
         <button type="button" className={`aq-choice${!showWorkbook ? ' is-on' : ''}`} onClick={() => setDisplayMode('live')}>Live sensors</button>
-        <button type="button" className={`aq-choice${showWorkbook ? ' is-on' : ''}`} onClick={() => setDisplayMode('workbook')}>Workbook test data</button>
+        <button type="button" className={`aq-choice${showWorkbook ? ' is-on' : ''}`} onClick={() => setDisplayMode('workbook')}>Workbook data</button>
       </div>}
 
       <div className="gauge-grid mb-5">

@@ -14,10 +14,10 @@ from .models import SimulatedSensorReading
 @permission_classes([IsAuthenticated])
 def test_sensor_history(request):
     rows = list(SimulatedSensorReading.objects.order_by('timestamp').values(
-        'timestamp', 'temperature', 'ph',
+        'timestamp', 'temperature', 'ph', 'source_file',
     ))
     if not rows:
-        return Response({'count': 0, 'source': 'dataofsensor.xlsx (simulated test data)',
+        return Response({'count': 0, 'source': 'No imported workbook data',
                          'results': [], 'latest_results': []})
     step = max(1, ceil(len(rows) / 800))
     selected = rows[::step]
@@ -32,7 +32,7 @@ def test_sensor_history(request):
         points.append({'timestamp': row['timestamp'].isoformat(),
                        'temperature': row['temperature'], 'ph': row['ph']})
         previous = row
-    return Response({'count': len(rows), 'source': 'dataofsensor.xlsx (simulated test data)',
+    return Response({'count': len(rows), 'source': f"{rows[-1]['source_file']} (imported workbook data; not live sensor measurements)",
                      'first': rows[0]['timestamp'].isoformat(),
                      'last': rows[-1]['timestamp'].isoformat(), 'results': points,
                      'latest_results': [dict(timestamp=row['timestamp'].isoformat(),

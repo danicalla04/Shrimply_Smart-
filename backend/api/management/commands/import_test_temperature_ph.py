@@ -1,4 +1,4 @@
-"""Import the clearly identified test workbook without touching live sensors."""
+"""Import workbook readings without touching live sensors."""
 
 import csv
 from datetime import datetime
@@ -11,20 +11,23 @@ from django.db import transaction
 from api.models import SimulatedSensorReading
 
 
-DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'dataofsensor_temperature_ph_20261001_20261130.csv'
+DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'water_quality_temperature_ph_20261001_20261130.csv'
 MANILA = ZoneInfo('Asia/Manila')
+SOURCE_FILE = 'water quality.xlsx'
+WORKBOOK_SOURCES = ['data.xlsx', 'dataofsensor.xlsx', SOURCE_FILE]
 
 
 class Command(BaseCommand):
-    help = 'Import test temperature/pH data into its own table; live alerts are unaffected.'
+    help = 'Import workbook temperature/pH data into its own table; live alerts are unaffected.'
 
     def add_arguments(self, parser):
         parser.add_argument('--delete', action='store_true', help='Remove only the imported test readings.')
+        parser.add_argument('--replace', action='store_true', help='Replace the earlier workbook import with water quality.xlsx.')
 
     def handle(self, *args, **options):
         if options['delete']:
-            count, _ = SimulatedSensorReading.objects.filter(source_file__in=['data.xlsx', 'dataofsensor.xlsx']).delete()
-            self.stdout.write(self.style.SUCCESS(f'Removed {count} test readings.'))
+            count, _ = SimulatedSensorReading.objects.filter(source_file__in=WORKBOOK_SOURCES).delete()
+            self.stdout.write(self.style.SUCCESS(f'Removed {count} workbook readings.'))
             return
 
         readings = []
@@ -39,14 +42,15 @@ class Command(BaseCommand):
                 if not (0 <= temperature <= 45 and 0 <= ph <= 14):
                     raise CommandError(f'Out-of-range source row {len(readings) + 2}')
                 readings.append(SimulatedSensorReading(
-                    timestamp=timestamp, temperature=temperature, ph=ph, source_file='dataofsensor.xlsx',
+                    timestamp=timestamp, temperature=temperature, ph=ph, source_file=SOURCE_FILE,
                 ))
-        if len(readings) != 10049 or len({row.timestamp for row in readings}) != len(readings):
+        if len(readings) != 4887 or len({row.timestamp for row in readings}) != len(readings):
             raise CommandError('Source row count or timestamps changed; import stopped.')
         with transaction.atomic():
+            if options['replace']:
+                SimulatedSensorReading.objects.filter(source_file__in=WORKBOOK_SOURCES).delete()
             SimulatedSensorReading.objects.bulk_create(readings, batch_size=500, ignore_conflicts=True)
-            SimulatedSensorReading.objects.filter(source_file='data.xlsx').update(source_file='dataofsensor.xlsx')
-        count = SimulatedSensorReading.objects.filter(source_file='dataofsensor.xlsx').count()
+        count = SimulatedSensorReading.objects.filter(source_file=SOURCE_FILE).count()
         self.stdout.write(self.style.SUCCESS(
-            f'Test temperature/pH readings available: {count}. Live sensors and alerts were not changed.'
+            f'Workbook temperature/pH readings available: {count}. Live sensors and alerts were not changed.'
         ))

@@ -27,7 +27,7 @@ class SimulatedSensorReading(models.Model):
     timestamp = models.DateTimeField(unique=True)
     temperature = models.FloatField()
     ph = models.FloatField()
-    source_file = models.CharField(max_length=100, default='dataofsensor.xlsx')
+    source_file = models.CharField(max_length=100, default='water quality.xlsx')
 
     class Meta:
         ordering = ['timestamp']
