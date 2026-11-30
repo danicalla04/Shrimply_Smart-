@@ -1323,6 +1323,8 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(SeasonHistory.objects.count(), 0)
         self.assertEqual(HarvestEntry.objects.count(), 0)
         self.assertEqual(list(Season.objects.filter(is_active=True).values_list('name', flat=True)), ['Batch 15'])
+        self.assertEqual(Season.objects.get(name='Batch 8').total_harvest_kg, 4890)
+        self.assertEqual(Season.objects.get(name='Batch 1').total_harvest_kg, 0)
         self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1080)
         self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 121)
         self.assertEqual(sum(len(d.water_days) for d in SeasonDataset.objects.all()), 1077)
@@ -1368,6 +1370,19 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['batch_number'], 15)
         self.assertEqual(len(response.data['water_days']), 82)
+
+    def test_source_harvest_sync_restores_chart_totals_without_creating_events(self):
+        from django.core.management import call_command
+        from .models import HarvestEntry, Season, SeasonDataset
+
+        call_command('import_season_dataset', verbosity=0)
+        season = SeasonDataset.objects.get(batch_number=9).season
+        self.assertEqual(season.total_harvest_kg, 5480)
+        Season.objects.filter(pk=season.pk).update(total_harvest_kg=0)
+        call_command('sync_source_harvest_totals', verbosity=0)
+        season.refresh_from_db()
+        self.assertEqual(season.total_harvest_kg, 5480)
+        self.assertEqual(HarvestEntry.objects.filter(season=season).count(), 0)
 
     def test_import_reuses_matching_existing_season(self):
         from django.core.management import call_command

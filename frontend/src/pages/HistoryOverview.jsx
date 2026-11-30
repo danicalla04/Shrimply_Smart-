@@ -591,7 +591,8 @@ const HistoryOverview = () => {
             {/* ── Harvest Yield Bar Chart ───────────────────────────────── */}
             {seasons.length > 0 && (
                 <div className="glass-card rounded-2xl p-6 mb-6">
-                    <h2 className="text-xl font-bold mb-4">📈 Harvest Yield Comparison</h2>
+                    <h2 className="text-xl font-bold mb-2">📈 Total Harvest by Batch</h2>
+                    <p className="text-xs text-slate-400 mb-4">Historical totals come from the batch harvest workbooks. A missing bar means no verified total was found.</p>
                     {(() => {
                         const chartSeasons = [...seasons].sort((a, b) =>
                             (a.start_date || '').localeCompare(b.start_date || '') ||
@@ -603,7 +604,7 @@ const HistoryOverview = () => {
                         return (
                             <div className="harvest-chart">
                                 <div className="overflow-x-auto">
-                                <svg viewBox={`0 0 ${chartWidth} 200`} className="w-full" style={{ minHeight: 200 }} preserveAspectRatio="xMidYMid meet">
+                                <svg viewBox={`0 0 ${chartWidth} 200`} className="w-full" style={{ minHeight: 200, minWidth: chartWidth }} preserveAspectRatio="xMidYMid meet" role="img" aria-label="Total harvested kilograms by batch">
                                     {/* Y grid lines */}
                                     {[0, 0.25, 0.5, 0.75, 1].map(frac => (
                                         <g key={frac}>
@@ -636,11 +637,11 @@ const HistoryOverview = () => {
                                                     rx="4" fill={CHART_COLORS[i % CHART_COLORS.length]}
                                                     opacity="0.85"
                                                 />
-                                                <text x={x + barWidth / 2} y={155 - h} textAnchor="middle" fill="#000" fontSize="8" fontWeight="bold">
-                                                    {val > 0 ? `${val.toFixed(0)}kg` : ''}
+                                                <text x={x + barWidth / 2} y={val > 0 ? 155 - h : 150} textAnchor="middle" fill="#e2e8f0" fontSize="8" fontWeight="bold">
+                                                    {val > 0 ? `${val.toFixed(0)} kg` : 'No data'}
                                                 </text>
                                                 <text x={x + barWidth / 2} y="175" textAnchor="middle" fill="#94a3b8" fontSize="7">
-                                                    {formatSeasonDate(s.start_date, true)}
+                                                    {s.name}
                                                 </text>
                                             </g>
                                         )
@@ -657,11 +658,11 @@ const HistoryOverview = () => {
                                             <div><dt>Started</dt><dd>{formatSeasonDate(hoveredSeason.season.start_date)}</dd></div>
                                             <div><dt>Ended</dt><dd>{hoveredSeason.season.is_active ? 'Ongoing' : formatSeasonDate(hoveredSeason.season.end_date)}</dd></div>
                                             <div><dt>Total harvest</dt><dd>{Number(hoveredSeason.season.total_harvest_kg || 0).toLocaleString()} kg</dd></div>
-                                            <div><dt>Harvests</dt><dd>{hoveredSeason.season.harvest_count ?? 0}</dd></div>
+                                            <div><dt>Source</dt><dd>{hoveredSeason.season.harvest_total_source === 'source_summary' ? 'Historical workbook' : hoveredSeason.season.harvest_total_source === 'recorded_entries' ? 'Recorded harvests' : 'No verified total'}</dd></div>
                                         </dl>
                                     </div>
                                 )}
-                                <p className="text-xs text-slate-400">Season start dates ? Hover or tap a season for details.</p>
+                                <p className="text-xs text-slate-400">Hover or tap a batch for its harvest total and source.</p>
                             </div>
                         )
                     })()}

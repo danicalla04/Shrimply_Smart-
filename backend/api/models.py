@@ -782,7 +782,7 @@ class Season(models.Model):
         return f"{self.name} ({self.start_date})"
 
     def recompute_totals(self):
-        """Recalculate totals from related HarvestEntry records."""
+        """Use recorded harvest entries, or the source workbook's total if none exist."""
         agg = self.entries.aggregate(
             total_kg=Sum('amount'),
             count=Count('id'),
@@ -790,7 +790,12 @@ class Season(models.Model):
         harvest_agg = self.entries.filter(amount__gt=0).aggregate(
             h_count=Count('id'),
         )
-        self.total_harvest_kg = agg['total_kg'] or 0.0
+        source_total = None
+        if not agg['count']:
+            from api.source_harvest import source_harvest_kg
+            source_rows = SeasonDataset.objects.filter(season=self).values_list('cost_rows', flat=True).first()
+            source_total = source_harvest_kg(source_rows)
+        self.total_harvest_kg = (agg['total_kg'] if agg['count'] else source_total) or 0.0
         self.entry_count = agg['count'] or 0
         self.harvest_count = harvest_agg['h_count'] or 0
         self.save(update_fields=['total_harvest_kg', 'entry_count', 'harvest_count', 'updated_at'])

@@ -103,3 +103,4 @@ class Command(BaseCommand):
                         'cost_source': batch.get('cost_source', '')[:320],
                     },
                 )
+                season.recompute_totals()

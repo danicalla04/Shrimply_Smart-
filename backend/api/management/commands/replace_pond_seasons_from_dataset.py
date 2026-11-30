@@ -88,4 +88,5 @@ class Command(BaseCommand):
                     water_source=batch.get('water_source', '')[:160],
                     cost_source=batch.get('cost_source', '')[:320],
                 )
+                season.recompute_totals()
         self.stdout.write(self.style.SUCCESS('Ponds now contains Batch 1 through Batch 15.'))

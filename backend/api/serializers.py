@@ -159,6 +159,7 @@ class HarvestEntrySerializer(serializers.ModelSerializer):
 
 class SeasonSerializer(serializers.ModelSerializer):
     days_active = serializers.SerializerMethodField()
+    harvest_total_source = serializers.SerializerMethodField()
 
     def validate_name(self, value):
         name = value.strip()
@@ -173,7 +174,7 @@ class SeasonSerializer(serializers.ModelSerializer):
         model = Season
         fields = [
             'id', 'name', 'start_date', 'end_date', 'is_active',
-            'total_harvest_kg', 'harvest_count', 'entry_count',
+            'total_harvest_kg', 'harvest_count', 'entry_count', 'harvest_total_source',
             'stocking_density', 'initial_shrimp_quantity',
             'current_shrimp_quantity', 'average_shrimp_weight_grams',
             'notes', 'user', 'days_active', 'created_at', 'updated_at',
@@ -188,6 +189,13 @@ class SeasonSerializer(serializers.ModelSerializer):
         end = obj.end_date or timezone.now().date()
         # Same-day season should show 1 day active, not 0
         return max(1, (end - obj.start_date).days + 1)
+
+    def get_harvest_total_source(self, obj):
+        if obj.entry_count:
+            return 'recorded_entries'
+        if obj.total_harvest_kg > 0:
+            return 'source_summary'
+        return 'none'
 
 
 class SeasonHistorySerializer(serializers.ModelSerializer):
