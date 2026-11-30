@@ -1,0 +1,81 @@
+"""Import verified historical sensor readings into the normal sensor table."""
+
+import csv
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from django.utils import timezone
+
+from api.models import SensorReading, SimulatedSensorReading
+
+
+DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'water_quality_temperature_ph_20261001_20261130.csv'
+SOURCE_FILE = 'water quality.xlsx'
+OLD_WORKBOOK_SOURCES = ['data.xlsx', 'dataofsensor.xlsx', SOURCE_FILE]
+MANILA = ZoneInfo('Asia/Manila')
+
+
+def read_source_rows():
+    rows = []
+    with DATA_FILE.open(newline='', encoding='utf-8') as handle:
+        for line_number, row in enumerate(csv.DictReader(handle), start=2):
+            try:
+                timestamp = datetime.strptime(row['timestamp_pht'], '%Y-%m-%d %H:%M:%S').replace(tzinfo=MANILA)
+                temperature = float(row['temperature_c'])
+                ph = float(row['ph'])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise CommandError(f'Invalid source row {line_number}: {exc}') from exc
+            if not (0 <= temperature <= 45 and 0 <= ph <= 14):
+                raise CommandError(f'Out-of-range source row {line_number}')
+            rows.append((timestamp, temperature, ph))
+    if len(rows) != 4887 or len({row[0] for row in rows}) != len(rows):
+        raise CommandError('Source row count or timestamps changed; import stopped.')
+    return rows
+
+
+class Command(BaseCommand):
+    help = 'Move verified water quality.xlsx readings into live sensor history; no historical alerts are generated.'
+
+    def handle(self, *args, **options):
+        rows = read_source_rows()
+        now = timezone.now()
+        due_rows = [row for row in rows if row[0] <= now]
+        future_count = len(rows) - len(due_rows)
+        timestamps = [row[0] for row in due_rows]
+
+        with transaction.atomic():
+            existing = {}
+            for reading in SensorReading.objects.filter(timestamp__in=timestamps).order_by('id'):
+                existing.setdefault(reading.timestamp, reading)
+
+            to_create = []
+            to_update = []
+            for timestamp, temperature, ph in due_rows:
+                reading = existing.get(timestamp)
+                if reading is None:
+                    to_create.append(SensorReading(
+                        timestamp=timestamp, temperature=temperature, ph=ph, source_file=SOURCE_FILE,
+                    ))
+                else:
+                    # Preserve existing device values; fill only missing fields.
+                    new_temperature = temperature if reading.temperature is None else reading.temperature
+                    new_ph = ph if reading.ph is None else reading.ph
+                    if new_temperature != reading.temperature or new_ph != reading.ph:
+                        reading.temperature = new_temperature
+                        reading.ph = new_ph
+                        reading.source_file = SOURCE_FILE
+                        to_update.append(reading)
+
+            SensorReading.objects.bulk_create(to_create, batch_size=500)
+            SensorReading.objects.bulk_update(to_update, ['temperature', 'ph', 'source_file'], batch_size=500)
+            removed, _ = SimulatedSensorReading.objects.filter(source_file__in=OLD_WORKBOOK_SOURCES).delete()
+
+        self.stdout.write(self.style.SUCCESS(
+            f'Live sensor history: {len(to_create)} added, {len(to_update)} updated; '
+            f'{removed} separate workbook rows removed. '
+            f'{future_count} future-dated rows skipped (rerun this command later). '
+            'Historical alerts were not generated.'
+        ))

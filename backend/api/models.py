@@ -12,7 +12,8 @@ class SensorReading(models.Model):
     ph = models.FloatField(null=True, blank=True)
     turbidity = models.FloatField(null=True, blank=True)
     tds = models.IntegerField(null=True, blank=True)
-    timestamp = models.DateTimeField(auto_now_add=True)
+    timestamp = models.DateTimeField(default=timezone.now)
+    source_file = models.CharField(max_length=100, null=True, blank=True)
 
     class Meta:
         ordering = ['-timestamp']

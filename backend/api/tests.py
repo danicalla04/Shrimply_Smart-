@@ -288,40 +288,62 @@ class HistoricalBatchFeedingActivityTests(APITestCase):
         self.assertEqual(list(ActivityLog.objects.values_list('pk', flat=True)), [real.pk])
 
 
-class TestSensorWorkbookImportTests(APITestCase):
-    def test_import_keeps_workbook_readings_out_of_live_sensors_and_alerts(self):
+class WaterQualityLiveImportTests(APITestCase):
+    def test_import_moves_workbook_readings_into_sensor_history_without_alerts(self):
         from io import StringIO
         from datetime import datetime
+        from unittest.mock import patch
         from zoneinfo import ZoneInfo
         from django.core.management import call_command
         from .models import Alert, SensorReading, SimulatedSensorReading
 
+        manila = ZoneInfo('Asia/Manila')
+        first_timestamp = datetime(2026, 10, 1, tzinfo=manila)
         SimulatedSensorReading.objects.create(
-            timestamp=datetime(2026, 10, 1, tzinfo=ZoneInfo('Asia/Manila')),
-            temperature=27.2, ph=8.35, source_file='data.xlsx',
+            timestamp=first_timestamp, temperature=28.2, ph=8.35,
+            source_file='water quality.xlsx',
         )
-        call_command('import_test_temperature_ph', replace=True, stdout=StringIO())
-        self.assertEqual(SimulatedSensorReading.objects.count(), 4887)
-        self.assertFalse(SimulatedSensorReading.objects.filter(source_file='data.xlsx').exists())
-        self.assertEqual(SensorReading.objects.count(), 0)
-        self.assertEqual(Alert.objects.count(), 0)
-        self.client.force_authenticate(User.objects.create_user('test_sensor_reader'))
-        response = self.client.get('/api/test-sensor-history/')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data['count'], 4887)
-        self.assertIn('water quality.xlsx', response.data['source'])
-        self.assertIn('not live sensor measurements', response.data['source'])
-        self.assertLessEqual(len(response.data['results']), 810)
-        self.assertEqual(response.data['results'][0]['temperature'], 28.2)
-        self.assertEqual(response.data['results'][0]['ph'], 8.35)
-        self.assertEqual(len(response.data['latest_results']), 20)
-        self.assertEqual(response.data['latest_results'][0]['temperature'], 26.7)
-        self.assertEqual(response.data['latest_results'][0]['ph'], 7.6)
-        self.assertTrue(SimulatedSensorReading.objects.filter(source_file='water quality.xlsx').exists())
-        call_command('import_test_temperature_ph', stdout=StringIO())
-        self.assertEqual(SimulatedSensorReading.objects.count(), 4887)
-        call_command('import_test_temperature_ph', delete=True, stdout=StringIO())
+        existing = SensorReading.objects.create(turbidity=5.0, tds=250)
+        SensorReading.objects.filter(pk=existing.pk).update(timestamp=first_timestamp)
+        preserved = SensorReading.objects.create(temperature=29.5, ph=8.1)
+        SensorReading.objects.filter(pk=preserved.pk).update(
+            timestamp=datetime(2026, 10, 1, 0, 8, tzinfo=manila),
+        )
+
+        with patch('api.management.commands.import_water_quality_live.timezone.now',
+                   return_value=datetime(2026, 12, 1, tzinfo=manila)):
+            call_command('import_water_quality_live', stdout=StringIO())
+            call_command('import_water_quality_live', stdout=StringIO())
+
+        self.assertEqual(SensorReading.objects.count(), 4887)
         self.assertEqual(SimulatedSensorReading.objects.count(), 0)
+        self.assertEqual(Alert.objects.count(), 0)
+        existing.refresh_from_db()
+        self.assertEqual((existing.temperature, existing.ph, existing.turbidity, existing.tds),
+                         (28.2, 8.35, 5.0, 250))
+        self.assertEqual(existing.source_file, 'water quality.xlsx')
+        preserved.refresh_from_db()
+        self.assertEqual((preserved.temperature, preserved.ph), (29.5, 8.1))
+        latest = SensorReading.objects.order_by('-timestamp').first()
+        self.assertEqual((latest.temperature, latest.ph), (26.7, 7.6))
+
+    def test_future_dated_rows_wait_until_their_timestamp(self):
+        from io import StringIO
+        from datetime import datetime
+        from unittest.mock import patch
+        from zoneinfo import ZoneInfo
+        from django.core.management import call_command
+        from .models import SensorReading
+
+        manila = ZoneInfo('Asia/Manila')
+        with patch('api.management.commands.import_water_quality_live.timezone.now',
+                   return_value=datetime(2026, 10, 1, 0, 9, tzinfo=manila)):
+            call_command('import_water_quality_live', stdout=StringIO())
+        self.assertEqual(SensorReading.objects.count(), 2)
+        with patch('api.management.commands.import_water_quality_live.timezone.now',
+                   return_value=datetime(2026, 12, 1, tzinfo=manila)):
+            call_command('import_water_quality_live', stdout=StringIO())
+        self.assertEqual(SensorReading.objects.count(), 4887)
 
 
 class HardwareCommandTests(APITestCase):

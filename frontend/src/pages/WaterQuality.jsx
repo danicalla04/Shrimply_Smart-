@@ -15,8 +15,6 @@ import { classifySensor, summarizeOverallQuality } from '../services/sensorLabel
 import { fetchLatestSensors, getSensorReadings, isSensorDisconnected, isSensorStreamFresh, normalizeSensorValue } from '../services/sensors'
 import { fetchThresholds } from '../services/settings'
 import { useLanguage } from '../context/LanguageContext'
-import { authService } from '../services/auth'
-import API_BASE from '../services/apiConfig'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip)
 
@@ -25,7 +23,7 @@ const HISTORY_RANGES = [
   { id: 'hour', label: 'Hour', hours: 12 },
   { id: 'day', label: 'Day', hours: 24 },
   { id: 'week', label: 'Week', hours: 168 },
-  { id: 'month', label: 'Month', hours: null },
+  { id: 'all', label: 'All', hours: null },
 ]
 
 function hasChartValue(row) {
@@ -139,9 +137,7 @@ export default function WaterQuality() {
   const [stamp, setStamp] = useState(null)
   const [nowTs, setNowTs] = useState(() => Date.now())
   const [history, setHistory] = useState([])
-  const [testHistory, setTestHistory] = useState(null)
-  const [displayMode, setDisplayMode] = useState('auto')
-  const [rangeId, setRangeId] = useState('hour')
+  const [rangeId, setRangeId] = useState('all')
   const [charts, setCharts] = useState({
     temperature: series('rgba(251,113,133,1)'),
     ph: series('rgba(45,212,191,1)'),
@@ -185,28 +181,7 @@ export default function WaterQuality() {
     return () => clearInterval(id)
   }, [])
 
-  useEffect(() => {
-    let active = true
-    authService.apiCall(`${API_BASE}/test-sensor-history/`)
-      .then(response => response.json())
-      .then(data => { if (active) setTestHistory(data) })
-      .catch(() => { if (active) setTestHistory({ count: 0, results: [] }) })
-    return () => { active = false }
-  }, [])
-
-  const testChart = (field, color) => {
-    const points = testHistory?.results || []
-    const chart = series(color)
-    chart.labels = points.map(row => new Date(row.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' }))
-    chart.datasets[0].data = points.map(row => row[field])
-    return chart
-  }
-
   const sensorOnline = isSensorStreamFresh(stamp, nowTs)
-  const liveAvailable = sensorOnline && (temperature !== null || ph !== null)
-  const showWorkbook = !!testHistory?.count && (displayMode === 'workbook' || (displayMode === 'auto' && !liveAvailable))
-  const workbookLatest = testHistory?.latest_results?.[0] || null
-  const displayHistory = showWorkbook ? (testHistory?.latest_results || []) : history
   const overall = summarizeOverallQuality({ temperature, ph, turbidity, tds }, thresholds)
   const toneOf = (key, value) => {
     if (!sensorOnline || isSensorDisconnected(key, value)) return 'offline'
@@ -226,41 +201,33 @@ export default function WaterQuality() {
       <div className="pond-kicker">Sensor laboratory</div>
       <h1 className="aq-title">Water Quality</h1>
       <p className="aq-sub mb-5">
-        {showWorkbook
-          ? `Viewing ${testHistory.source || 'imported workbook data'}. Last workbook time: ${workbookLatest ? new Date(workbookLatest.timestamp).toLocaleString() : 'none'}. These readings do not affect alerts or hardware.`
-          : `Live sensors. Last reading: ${stamp ? new Date(stamp).toLocaleString() : 'none yet'}. Overall: ${!sensorOnline ? 'N/A OFFLINE' : overall.title}${history.length ? ` · ${history.length} recent packets shown` : ' · no packets in this window'}`}
+        Sensor history. Last reading: {stamp ? new Date(stamp).toLocaleString() : 'none yet'}. Overall: {!sensorOnline ? 'N/A OFFLINE' : overall.title}{history.length ? ` · ${history.length} recent packets shown` : ' · no packets in this window'}
       </p>
-
-      {!!testHistory?.count && <div className="flex flex-wrap gap-2 mb-4" aria-label="Water quality data source">
-        <button type="button" className={`aq-choice${!showWorkbook ? ' is-on' : ''}`} onClick={() => setDisplayMode('live')}>Live sensors</button>
-        <button type="button" className={`aq-choice${showWorkbook ? ' is-on' : ''}`} onClick={() => setDisplayMode('workbook')}>Workbook data</button>
-      </div>}
 
       <div className="gauge-grid mb-5">
         {gauges.map((g) => {
-          const value = showWorkbook ? workbookLatest?.[g.key] ?? null : g.value
-          const level = showWorkbook ? 'offline' : toneOf(g.key, g.value)
+          const level = toneOf(g.key, g.value)
           const reading = classifySensor(g.key, g.value, thresholds)
           return (
             <div key={g.key} className="card gauge-card">
-              <GaugeRing value={showWorkbook ? value : sensorOnline ? g.value : null} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={level} />
+              <GaugeRing value={g.value} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={level} />
               <h3>{g.title}</h3>
               <span className={`tone-chip ${level}`}>
-                {showWorkbook ? value === null ? 'No workbook value' : 'Workbook test value' : level === 'offline' ? 'Sensor disconnected' : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
+                {level === 'offline' ? g.value === null ? 'Sensor disconnected' : 'Last recorded · sensor offline' : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
               </span>
             </div>
           )
         })}
       </div>
 
-      {!showWorkbook && <SeasonSensorAverages />}
+      <SeasonSensorAverages />
 
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
-          <div className="pond-kicker mb-1">{showWorkbook ? 'Workbook test history' : 'Historical sensor data'}</div>
-          <h2 className="font-semibold">{showWorkbook ? 'October–November 2026 temperature and pH' : 'Trend window'}</h2>
+          <div className="pond-kicker mb-1">Historical sensor data</div>
+          <h2 className="font-semibold">Trend window</h2>
         </div>
-        {!showWorkbook && <div className="aq-range" role="tablist" aria-label="History range">
+        <div className="aq-range" role="tablist" aria-label="History range">
           {HISTORY_RANGES.map((r) => (
             <button
               key={r.id}
@@ -273,24 +240,24 @@ export default function WaterQuality() {
               {r.label}
             </button>
           ))}
-        </div>}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-5">
-        {(showWorkbook ? ['temperature', 'ph'] : ['temperature', 'ph', 'turbidity', 'tds']).map((key) => (
+        {['temperature', 'ph', 'turbidity', 'tds'].map((key) => (
           <div key={key} className="card">
-            <h3 className="font-semibold mb-3 capitalize">{key} history{showWorkbook ? ' · workbook test data' : ''}</h3>
-            <div className="h-52"><Line data={showWorkbook ? testChart(key, key === 'temperature' ? 'rgba(251,113,133,1)' : 'rgba(45,212,191,1)') : charts[key]} options={chartOptions} /></div>
+            <h3 className="font-semibold mb-3 capitalize">{key} history</h3>
+            <div className="h-52"><Line data={charts[key]} options={chartOptions} /></div>
           </div>
         ))}
       </div>
-      {!showWorkbook && !Object.values(charts).some((c) => (c.datasets?.[0]?.data || []).some((v) => v != null)) && (
-        <p className="aq-sub mb-5">Charts are empty if this window has no stored snapshots yet. Gauges always show the latest row.</p>
+      {!Object.values(charts).some((c) => (c.datasets?.[0]?.data || []).some((v) => v != null)) && (
+        <p className="aq-sub mb-5">Charts are empty if this window has no stored snapshots yet.</p>
       )}
 
       <div className="card">
         <div className="pond-kicker mb-2">Sensor activity</div>
-        <h3 className="font-semibold mb-3">{showWorkbook ? 'Latest workbook rows · test data' : 'Latest packets'}</h3>
+        <h3 className="font-semibold mb-3">Latest packets</h3>
         <div className="overflow-x-auto">
           <table className="wq-packets-table text-sm">
             <thead>
@@ -303,7 +270,7 @@ export default function WaterQuality() {
               </tr>
             </thead>
             <tbody>
-              {displayHistory.length ? displayHistory.map((row) => (
+              {history.length ? history.map((row) => (
                 <tr key={row.id || row.timestamp} className="border-t border-cyan-400/10">
                   <td className="py-2">{row.timestamp ? new Date(row.timestamp).toLocaleString() : '-'}</td>
                   <td>{row.temperature ?? '-'}</td>
