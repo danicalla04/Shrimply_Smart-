@@ -1323,8 +1323,9 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(SeasonHistory.objects.count(), 0)
         self.assertEqual(HarvestEntry.objects.count(), 0)
         self.assertEqual(list(Season.objects.filter(is_active=True).values_list('name', flat=True)), ['Batch 15'])
-        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 841)
-        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 93)
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1080)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 121)
+        self.assertEqual(sum(len(d.water_days) for d in SeasonDataset.objects.all()), 1077)
 
     def test_existing_eleven_seasons_keep_their_harvests_and_only_missing_batches_are_added(self):
         from django.core.management import call_command
@@ -1349,20 +1350,24 @@ class SeasonDatasetImportTests(APITestCase):
 
         call_command('import_season_dataset', verbosity=0)
         self.assertEqual(SeasonDataset.objects.count(), 15)
-        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 841)
-        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 93)
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1080)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 121)
         count = Season.objects.count()
         call_command('import_season_dataset', verbosity=0)
         self.assertEqual(Season.objects.count(), count)
         self.assertEqual(SeasonDataset.objects.count(), 15)
         batch_15 = SeasonDataset.objects.get(batch_number=15)
         self.assertEqual(len(batch_15.sampling_rows), 7)
-        self.assertEqual(batch_15.feeding_days, [])
+        self.assertEqual(len(batch_15.feeding_days), 80)
+        self.assertEqual(batch_15.feeding_days[0]['date'], '2026-05-31')
+        self.assertTrue(any(row.get('remarks') for row in batch_15.water_days))
+        self.assertTrue(any(row.get('record_type') == 'Cost' for row in batch_15.all_records))
 
         self.client.force_authenticate(User.objects.create_user('dataset_admin', is_staff=True))
         response = self.client.get(f'/api/seasons/{batch_15.season_id}/source_records/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['batch_number'], 15)
+        self.assertEqual(len(response.data['water_days']), 82)
 
     def test_import_reuses_matching_existing_season(self):
         from django.core.management import call_command

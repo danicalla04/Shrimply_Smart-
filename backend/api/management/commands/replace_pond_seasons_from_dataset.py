@@ -80,7 +80,12 @@ class Command(BaseCommand):
                 SeasonDataset.objects.create(
                     season=season, batch_number=number,
                     feeding_days=feeding, sampling_rows=samples,
+                    all_records=batch.get('all_records', []),
+                    water_days=batch.get('water_days', []),
+                    cost_rows=batch.get('cost_rows', []),
                     feeding_source=batch['feeding_source'][:160],
                     sampling_source=batch['sampling_source'][:160],
+                    water_source=batch.get('water_source', '')[:160],
+                    cost_source=batch.get('cost_source', '')[:320],
                 )
         self.stdout.write(self.style.SUCCESS('Ponds now contains Batch 1 through Batch 15.'))

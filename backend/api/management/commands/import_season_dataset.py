@@ -15,6 +15,12 @@ DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'season_records.json'
 
 
 def start_date_for(batch):
+    if batch.get('sampling_rows') and str(batch['sampling_rows'][0].get('batch')) == '15':
+        accepted = [date.fromisoformat(row['sample_date']) - timedelta(days=int(row['doc']) - 1)
+                    for row in batch['sampling_rows'] if row.get('sample_date') and row.get('doc')
+                    and row.get('date_status') == 'accepted']
+        if accepted:
+            return Counter(accepted).most_common(1)[0][0]
     days = batch['feeding_days']
     if days:
         first = min(days, key=lambda row: row['doc'])
@@ -88,7 +94,12 @@ class Command(BaseCommand):
                         'batch_number': number,
                         'feeding_days': batch['feeding_days'],
                         'sampling_rows': batch['sampling_rows'],
+                        'all_records': batch.get('all_records', []),
+                        'water_days': batch.get('water_days', []),
+                        'cost_rows': batch.get('cost_rows', []),
                         'feeding_source': batch['feeding_source'][:160],
                         'sampling_source': batch['sampling_source'][:160],
+                        'water_source': batch.get('water_source', '')[:160],
+                        'cost_source': batch.get('cost_source', '')[:320],
                     },
                 )

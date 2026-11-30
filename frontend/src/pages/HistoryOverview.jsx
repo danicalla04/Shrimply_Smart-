@@ -835,6 +835,28 @@ const HistoryOverview = () => {
                             <h3 className="text-lg font-semibold">Batch {sourceRecords.batch_number || 'unlinked'} source records</h3>
                             <p className="text-sm text-slate-400">{sourceRecords.feeding_source || sourceRecords.message || 'No feeding source'} · {sourceRecords.sampling_source || 'No sampling source'}</p>
                             <details open className="glass-card rounded-xl p-4">
+                                <summary className="cursor-pointer font-semibold">All dated batch records ({(sourceRecords.all_records || []).filter(row => row.date).length})</summary>
+                                <p className="mt-2 text-xs text-slate-400">Feed is in kg. Water readings show AM / PM values. Review flags identify conflicting source dates or amounts.</p>
+                                <div className="overflow-auto max-h-96 mt-3">
+                                    <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', 'Feed 06:00', '09:30', '13:00', '16:30', '19:00', 'Total kg', 'Ammonia', 'Salinity AM/PM', 'Temp AM/PM °C', 'pH AM/PM', 'D.O.', 'Alkalinity', 'ABW g', 'Remarks', 'Review', 'Source'].map(h => <th key={h} className="text-left p-2 whitespace-nowrap">{h}</th>)}</tr></thead>
+                                        <tbody>{(sourceRecords.all_records || []).filter(row => row.date).map((row, i) => <tr key={i} className="border-t border-white/10">
+                                            {[row.date, row.doc, row['06:00_kg'], row['09:30_kg'], row['13:00_kg'], row['16:30_kg'], row['19:00_kg'], row.total_feed_kg, row.ammonia, [row.salinity_am, row.salinity_pm].filter(Boolean).join(' / '), [row.temperature_am_c, row.temperature_pm_c].filter(Boolean).join(' / '), [row.ph_am, row.ph_pm].filter(Boolean).join(' / '), row.dissolved_oxygen, row.alkalinity, row.abw_g, row.remarks, row.review, row.source_file].map((value, j) => <td key={j} className="p-2 whitespace-nowrap">{value ?? '—'}</td>)}
+                                        </tr>)}</tbody></table>
+                                    {!sourceRecords.all_records?.length && <p className="p-2">No combined batch records imported yet.</p>}
+                                </div>
+                            </details>
+                            <details className="glass-card rounded-xl p-4">
+                                <summary className="cursor-pointer font-semibold">Production costs ({sourceRecords.cost_rows?.length || 0} source rows)</summary>
+                                <p className="mt-2 text-xs text-slate-400">Amounts are recorded Philippine pesos. Undated rows stay undated; source totals may include items above them.</p>
+                                <div className="overflow-auto max-h-96 mt-3">
+                                    <table className="min-w-full text-sm"><thead><tr>{['Source date', 'Item', 'Quantity', 'Unit price', 'Amount ₱', 'Source'].map(h => <th key={h} className="text-left p-2 whitespace-nowrap">{h}</th>)}</tr></thead>
+                                        <tbody>{(sourceRecords.cost_rows || []).map((row, i) => <tr key={i} className="border-t border-white/10">
+                                            {[row.source_date, row.cost_item, row.cost_quantity, row.cost_unit_price, row.cost_amount_php, row.source_file].map((value, j) => <td key={j} className="p-2 whitespace-nowrap">{value === '' || value == null ? '—' : value}</td>)}
+                                        </tr>)}</tbody></table>
+                                    {!sourceRecords.cost_rows?.length && <p className="p-2">No batch-matched cost sheet found.</p>}
+                                </div>
+                            </details>
+                            <details open className="glass-card rounded-xl p-4">
                                 <summary className="cursor-pointer font-semibold">Daily feeding ({sourceRecords.feeding_days?.length || 0} days)</summary>
                                 <div className="overflow-auto max-h-96 mt-3">
                                     <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', '06:00', '09:30', '13:00', '16:30', '19:00', 'Total kg', 'Review'].map(h => <th key={h} className="text-left p-2">{h}</th>)}</tr></thead>
@@ -847,9 +869,9 @@ const HistoryOverview = () => {
                             <details open className="glass-card rounded-xl p-4">
                                 <summary className="cursor-pointer font-semibold">Shrimp sampling ({sourceRecords.sampling_rows?.length || 0} records)</summary>
                                 <div className="overflow-auto max-h-96 mt-3">
-                                    <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', 'ABW g', 'ADG g/day', 'Biomass kg', 'TFC kg', 'ADF kg', 'Date status', 'Review'].map(h => <th key={h} className="text-left p-2">{h}</th>)}</tr></thead>
+                                    <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', 'ABW g', 'ADG g/day', 'Biomass kg', 'TFC kg', 'ADF kg', 'Date status', 'Notes', 'Review'].map(h => <th key={h} className="text-left p-2">{h}</th>)}</tr></thead>
                                         <tbody>{(sourceRecords.sampling_rows || []).map((row, i) => <tr key={i} className="border-t border-white/10">
-                                            {[row.sample_date, row.doc, row.abw_g, row.adg_g_day, row.biomass_kg, row.total_feed_kg, row.avg_daily_feed_kg, row.date_status, row.quality_flags].map((value, j) => <td key={j} className="p-2 whitespace-nowrap">{value ?? '—'}</td>)}
+                                            {[row.sample_date, row.doc, row.abw_g, row.adg_g_day, row.biomass_kg, row.total_feed_kg, row.avg_daily_feed_kg, row.date_status, row.notes, row.quality_flags].map((value, j) => <td key={j} className="p-2 whitespace-nowrap">{value ?? '—'}</td>)}
                                         </tr>)}</tbody></table>
                                 </div>
                             </details>

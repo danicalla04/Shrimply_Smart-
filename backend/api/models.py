@@ -797,13 +797,18 @@ class Season(models.Model):
 
 
 class SeasonDataset(models.Model):
-    """Source-backed feeding and sampling rows linked to a pond season."""
+    """Source-backed feeding, sampling, water and cost rows linked to a season."""
     season = models.OneToOneField(Season, on_delete=models.CASCADE, related_name='source_dataset')
     batch_number = models.PositiveSmallIntegerField()
     feeding_days = models.JSONField(default=list)
     sampling_rows = models.JSONField(default=list)
+    all_records = models.JSONField(default=list)
+    water_days = models.JSONField(default=list)
+    cost_rows = models.JSONField(default=list)
     feeding_source = models.CharField(max_length=160, blank=True)
     sampling_source = models.CharField(max_length=160, blank=True)
+    water_source = models.CharField(max_length=160, blank=True)
+    cost_source = models.CharField(max_length=320, blank=True)
     imported_at = models.DateTimeField(auto_now=True)
 
 

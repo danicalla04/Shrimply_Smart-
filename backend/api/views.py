@@ -2866,13 +2866,19 @@ class SeasonViewSet(viewsets.ModelViewSet):
         dataset = SeasonDataset.objects.filter(season=season).first()
         if dataset is None:
             return Response({'batch_number': None, 'feeding_days': [], 'sampling_rows': [],
+                             'all_records': [], 'water_days': [], 'cost_rows': [],
                              'message': 'No imported source records are linked to this season.'})
         return Response({
             'batch_number': dataset.batch_number,
             'feeding_source': dataset.feeding_source,
             'sampling_source': dataset.sampling_source,
+            'water_source': dataset.water_source,
+            'cost_source': dataset.cost_source,
             'feeding_days': dataset.feeding_days,
             'sampling_rows': dataset.sampling_rows,
+            'all_records': dataset.all_records,
+            'water_days': dataset.water_days,
+            'cost_rows': dataset.cost_rows,
         })
 
     def perform_destroy(self, instance):
