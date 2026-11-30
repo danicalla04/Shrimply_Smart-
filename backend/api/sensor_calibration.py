@@ -1,6 +1,6 @@
 """Apply website-configured calibration to raw sensor readings.
 
-Formula: adjusted = (raw * scale) + offset
+Formula: adjusted = (raw * scale) + offset; for TDS, adjusted = raw * scale * offset.
 Configured in Settings → Sensor Data Adjustment (stored in SensorCalibration).
 """
 
@@ -10,7 +10,7 @@ DEFAULT_CALIBRATION = {
     'temperature': {'scale': 1.0, 'offset': 0.0, 'unit': '°C'},
     'ph': {'scale': 1.0, 'offset': 0.0, 'unit': ''},
     'turbidity': {'scale': 1.0, 'offset': 0.0, 'unit': 'NTU'},
-    'tds': {'scale': 1.0, 'offset': 0.0, 'unit': 'ppm'},
+    'tds': {'scale': 1.0, 'offset': 1.0, 'unit': 'ppm'},
 }
 
 
@@ -36,7 +36,7 @@ def apply_calibration_value(parameter: str, raw_value, cal: Optional[dict] = Non
     cfg = cal.get(parameter) or DEFAULT_CALIBRATION.get(parameter, {'scale': 1.0, 'offset': 0.0})
     scale = float(cfg.get('scale', 1.0))
     offset = float(cfg.get('offset', 0.0))
-    adjusted = (float(raw_value) * scale) + offset
+    adjusted = (float(raw_value) * scale * offset) if parameter == 'tds' else (float(raw_value) * scale) + offset
     if parameter == 'tds':
         return int(round(adjusted))
     return round(adjusted, 2)

@@ -5,17 +5,19 @@ export const DEFAULT_CALIBRATION = Object.freeze({
   temperature: { scale: 1, offset: 0, unit: '°C' },
   ph: { scale: 1, offset: 0, unit: '' },
   turbidity: { scale: 1, offset: 0, unit: 'NTU' },
-  tds: { scale: 1, offset: 0, unit: 'ppm' },
+  tds: { scale: 1, offset: 1, unit: 'ppm' },
 })
 
 export function getDefaultCalibration() {
   return JSON.parse(JSON.stringify(DEFAULT_CALIBRATION))
 }
 
-/** adjusted = (raw * scale) + offset */
-export function applyCalibration(raw, scale = 1, offset = 0) {
+/** TDS offset is a multiplier; other sensor offsets are additive. */
+export function applyCalibration(raw, scale = 1, offset = 0, parameter = '') {
   if (raw === null || raw === undefined || raw === '') return null
-  return Number(raw) * Number(scale) + Number(offset)
+  return parameter === 'tds'
+    ? Number(raw) * Number(scale) * Number(offset)
+    : Number(raw) * Number(scale) + Number(offset)
 }
 
 export async function fetchCalibration() {

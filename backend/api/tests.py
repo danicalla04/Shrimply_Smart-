@@ -6,6 +6,19 @@ from django.urls import reverse
 from rest_framework.test import APITestCase
 
 
+class SensorCalibrationFormulaTests(APITestCase):
+    def test_tds_offset_multiplies_while_other_offsets_add(self):
+        from .sensor_calibration import apply_calibration_value
+
+        calibration = {
+            'tds': {'scale': 1.5, 'offset': 2},
+            'ph': {'scale': 1, 'offset': 6},
+        }
+        self.assertEqual(apply_calibration_value('tds', 100, calibration), 300)
+        self.assertEqual(apply_calibration_value('ph', 1.3, calibration), 7.3)
+        self.assertIsNone(apply_calibration_value('tds', None, calibration))
+
+
 class FeederLiveTelemetryTests(APITestCase):
     def setUp(self):
         from django.core.cache import caches

@@ -52,7 +52,7 @@ class Threshold(models.Model):
 
 
 class SensorCalibration(models.Model):
-    """Website adjustment: display = (raw * scale) + offset (no Arduino re-upload)."""
+    """Website adjustment: additive offset, except TDS uses a multiplier."""
     PARAMETER_CHOICES = Threshold.PARAMETER_CHOICES
 
     parameter = models.CharField(max_length=20, choices=PARAMETER_CHOICES, unique=True)
@@ -61,7 +61,8 @@ class SensorCalibration(models.Model):
     unit = models.CharField(max_length=10, blank=True)
 
     def __str__(self):
-        return f"{self.parameter} cal: x{self.scale} + {self.offset}"
+        operator = 'x' if self.parameter == 'tds' else '+'
+        return f"{self.parameter} cal: x{self.scale} {operator} {self.offset}"
 
 class Alert(models.Model):
     SEVERITY_CHOICES = [

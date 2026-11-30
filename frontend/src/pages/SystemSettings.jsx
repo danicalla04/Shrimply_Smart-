@@ -313,7 +313,8 @@ const SystemSettings = () => {
         <h2 className="text-xl font-semibold text-gray-800 mb-2">Sensor Data Adjustment</h2>
         <p className="text-sm text-gray-600 mb-4">
           Change how raw sensor values appear on the dashboard — no Arduino re-upload needed.
-          Formula: <span className="font-mono bg-slate-100 px-1 rounded">display = (raw × scale) + offset</span>
+          Formula: <span className="font-mono bg-slate-100 px-1 rounded">display = (raw × scale) + offset</span> for temperature, pH, and turbidity.
+          <br />For TDS: <span className="font-mono bg-slate-100 px-1 rounded">display = raw × scale × offset</span>.
           <br />
           Example: pH reads <strong>1.3</strong> but should show <strong>7.3</strong> → set offset <strong>+6.0</strong>, scale <strong>1</strong>.
         </p>
@@ -334,7 +335,7 @@ const SystemSettings = () => {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-600 mb-1">Offset (add)</label>
+                <label className="block text-sm font-medium text-gray-600 mb-1">{key === 'tds' ? 'Offset (multiply)' : 'Offset (add)'}</label>
                 <input
                   type="number"
                   step="any"
@@ -348,11 +349,11 @@ const SystemSettings = () => {
                   type="button"
                   onClick={() => handleCalDefault(key)}
                   className="btn-secondary w-full"
-                >Reset to 1 / 0</button>
+                >{key === 'tds' ? 'Reset to 1 / 1' : 'Reset to 1 / 0'}</button>
               </div>
             </div>
             <p className="text-xs text-gray-500 mt-2">
-              Preview: raw 10 → {applyCalibration(10, cal.scale, cal.offset)?.toFixed?.(2) ?? applyCalibration(10, cal.scale, cal.offset)} {cal.unit}
+              Preview: raw 10 → {applyCalibration(10, cal.scale, cal.offset, key)?.toFixed?.(2) ?? applyCalibration(10, cal.scale, cal.offset, key)} {cal.unit}
             </p>
           </div>
         ))}

@@ -677,7 +677,7 @@ class SensorCalibrationViewSet(viewsets.ModelViewSet):
             if not isinstance(values, dict):
                 continue
             scale = values.get('scale', 1.0)
-            offset = values.get('offset', 0.0)
+            offset = values.get('offset', 1.0 if param == 'tds' else 0.0)
             unit = values.get('unit', '')
 
             row, _created = SensorCalibration.objects.update_or_create(
