@@ -4,6 +4,7 @@ from . import views
 from .views_reports import ReportViewSet
 from .views_logs import ActivityLogViewSet, UserAccountViewSet, account_access, record_page_visit
 from .views_hardware import create_hardware_command, poll_hardware_command, hardware_status, hardware_outputs
+from .views_test_sensors import test_sensor_history
 
 router = DefaultRouter()
 router.register(r'activity-logs', ActivityLogViewSet, basename='activity-log')
@@ -24,6 +25,7 @@ router.register(r'growth-metrics', views.DailyGrowthMetricViewSet, basename='gro
 router.register(r'growth-predictions', views.GrowthPredictionViewSet, basename='growthprediction')
 
 urlpatterns = [
+    path('test-sensor-history/', test_sensor_history, name='test-sensor-history'),
     path('account-access/', account_access, name='account-access'),
     path('page-visits/', record_page_visit, name='page-visits'),
     path('hardware/commands/', create_hardware_command, name='hardware-commands'),

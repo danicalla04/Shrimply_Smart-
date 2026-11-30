@@ -15,6 +15,8 @@ import { classifySensor, summarizeOverallQuality } from '../services/sensorLabel
 import { fetchLatestSensors, getSensorReadings, isSensorDisconnected, isSensorStreamFresh, normalizeSensorValue } from '../services/sensors'
 import { fetchThresholds } from '../services/settings'
 import { useLanguage } from '../context/LanguageContext'
+import { authService } from '../services/auth'
+import API_BASE from '../services/apiConfig'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip)
 
@@ -137,6 +139,7 @@ export default function WaterQuality() {
   const [stamp, setStamp] = useState(null)
   const [nowTs, setNowTs] = useState(() => Date.now())
   const [history, setHistory] = useState([])
+  const [testHistory, setTestHistory] = useState(null)
   const [rangeId, setRangeId] = useState('hour')
   const [charts, setCharts] = useState({
     temperature: series('rgba(251,113,133,1)'),
@@ -180,6 +183,23 @@ export default function WaterQuality() {
     const id = setInterval(() => setNowTs(Date.now()), 1000)
     return () => clearInterval(id)
   }, [])
+
+  useEffect(() => {
+    let active = true
+    authService.apiCall(`${API_BASE}/test-sensor-history/`)
+      .then(response => response.json())
+      .then(data => { if (active) setTestHistory(data) })
+      .catch(() => { if (active) setTestHistory({ count: 0, results: [] }) })
+    return () => { active = false }
+  }, [])
+
+  const testChart = (field, color) => {
+    const points = testHistory?.results || []
+    const chart = series(color)
+    chart.labels = points.map(row => new Date(row.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' }))
+    chart.datasets[0].data = points.map(row => row[field])
+    return chart
+  }
 
   const sensorOnline = isSensorStreamFresh(stamp, nowTs)
   const overall = summarizeOverallQuality({ temperature, ph, turbidity, tds }, thresholds)
@@ -253,6 +273,17 @@ export default function WaterQuality() {
           </div>
         ))}
       </div>
+      {!!testHistory?.count && (
+        <div className="card mb-5">
+          <div className="pond-kicker mb-2">Historical temperature and pH</div>
+          <h2 className="font-semibold mb-1">Imported test workbook</h2>
+          <p className="aq-sub mb-4">{testHistory.count.toLocaleString()} simulated readings from data.xlsx. Shown for testing only; these values do not affect live gauges, alerts, or hardware status.</p>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div><h3 className="font-semibold mb-2">Water temperature (°C)</h3><div className="h-52"><Line data={testChart('temperature', 'rgba(251,113,133,1)')} options={chartOptions} /></div></div>
+            <div><h3 className="font-semibold mb-2">pH</h3><div className="h-52"><Line data={testChart('ph', 'rgba(45,212,191,1)')} options={chartOptions} /></div></div>
+          </div>
+        </div>
+      )}
       {!Object.values(charts).some((c) => (c.datasets?.[0]?.data || []).some((v) => v != null)) && (
         <p className="aq-sub mb-5">Charts are empty if this window has no stored snapshots yet. Gauges always show the latest row.</p>
       )}

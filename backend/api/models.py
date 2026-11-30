@@ -20,6 +20,19 @@ class SensorReading(models.Model):
     def __str__(self):
         return f"Sensor reading at {self.timestamp}"
 
+
+class SimulatedSensorReading(models.Model):
+    """Test workbook readings, kept separate from live sensors and alerts."""
+
+    timestamp = models.DateTimeField(unique=True)
+    temperature = models.FloatField()
+    ph = models.FloatField()
+    source_file = models.CharField(max_length=100, default='data.xlsx')
+
+    class Meta:
+        ordering = ['timestamp']
+
+
 class Threshold(models.Model):
     PARAMETER_CHOICES = [
         ('temperature', 'Temperature'),

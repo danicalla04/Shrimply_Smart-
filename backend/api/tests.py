@@ -288,6 +288,30 @@ class HistoricalBatchFeedingActivityTests(APITestCase):
         self.assertEqual(list(ActivityLog.objects.values_list('pk', flat=True)), [real.pk])
 
 
+class TestSensorWorkbookImportTests(APITestCase):
+    def test_import_keeps_workbook_readings_out_of_live_sensors_and_alerts(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from .models import Alert, SensorReading, SimulatedSensorReading
+
+        call_command('import_test_temperature_ph', stdout=StringIO())
+        self.assertEqual(SimulatedSensorReading.objects.count(), 10049)
+        self.assertEqual(SensorReading.objects.count(), 0)
+        self.assertEqual(Alert.objects.count(), 0)
+        self.client.force_authenticate(User.objects.create_user('test_sensor_reader'))
+        response = self.client.get('/api/test-sensor-history/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 10049)
+        self.assertIn('simulated', response.data['source'])
+        self.assertLessEqual(len(response.data['results']), 810)
+        self.assertEqual(response.data['results'][0]['temperature'], 27.2)
+        self.assertEqual(response.data['results'][0]['ph'], 8.35)
+        call_command('import_test_temperature_ph', stdout=StringIO())
+        self.assertEqual(SimulatedSensorReading.objects.count(), 10049)
+        call_command('import_test_temperature_ph', delete=True, stdout=StringIO())
+        self.assertEqual(SimulatedSensorReading.objects.count(), 0)
+
+
 class HardwareCommandTests(APITestCase):
     def test_only_admin123_can_queue_output_commands_and_device_can_poll(self):
         from .models import ActivityLog, HardwareCommand
