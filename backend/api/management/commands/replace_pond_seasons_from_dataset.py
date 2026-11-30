@@ -81,6 +81,7 @@ class Command(BaseCommand):
                     season=season, batch_number=number,
                     feeding_days=feeding, sampling_rows=samples,
                     all_records=batch.get('all_records', []),
+                    archived_records=batch.get('archived_records', []),
                     water_days=batch.get('water_days', []),
                     cost_rows=batch.get('cost_rows', []),
                     feeding_source=batch['feeding_source'][:160],

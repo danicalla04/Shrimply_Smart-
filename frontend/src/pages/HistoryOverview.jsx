@@ -836,7 +836,7 @@ const HistoryOverview = () => {
                             <h3 className="text-lg font-semibold">Batch {sourceRecords.batch_number || 'unlinked'} source records</h3>
                             <p className="text-sm text-slate-400">{sourceRecords.feeding_source || sourceRecords.message || 'No feeding source'} · {sourceRecords.sampling_source || 'No sampling source'}</p>
                             <details open className="glass-card rounded-xl p-4">
-                                <summary className="cursor-pointer font-semibold">All dated batch records ({(sourceRecords.all_records || []).filter(row => row.date).length})</summary>
+                                <summary className="cursor-pointer font-semibold">This season's records ({(sourceRecords.all_records || []).filter(row => row.date).length})</summary>
                                 <p className="mt-2 text-xs text-slate-400">Feed is in kg. Water readings show AM / PM values. Review flags identify conflicting source dates or amounts.</p>
                                 <div className="overflow-auto max-h-96 mt-3">
                                     <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', 'Feed 06:00', '09:30', '13:00', '16:30', '19:00', 'Total kg', 'Ammonia', 'Salinity AM/PM', 'Temp AM/PM °C', 'pH AM/PM', 'D.O.', 'Alkalinity', 'ABW g', 'Remarks', 'Review', 'Source'].map(h => <th key={h} className="text-left p-2 whitespace-nowrap">{h}</th>)}</tr></thead>
@@ -846,6 +846,18 @@ const HistoryOverview = () => {
                                     {!sourceRecords.all_records?.length && <p className="p-2">No combined batch records imported yet.</p>}
                                 </div>
                             </details>
+                            {!!sourceRecords.archived_records?.length && (
+                                <details className="glass-card rounded-xl p-4">
+                                    <summary className="cursor-pointer font-semibold">Earlier source cycle ({sourceRecords.archived_records.length} records)</summary>
+                                    <p className="mt-2 text-xs text-slate-400">These May–August 2026 workbooks also say Batch 15, but they precede this season’s September 18 start. They are kept here for reference and are excluded from the current batch totals.</p>
+                                    <div className="overflow-auto max-h-96 mt-3">
+                                        <table className="min-w-full text-sm"><thead><tr>{['Date', 'DOC', 'Type', 'Feed 06:00', '09:30', '13:00', '16:30', '19:00', 'Total kg', 'Ammonia', 'pH AM/PM', 'ABW g', 'Remarks', 'Cost item', 'Quantity', 'Amount ₱', 'Review', 'Source'].map(h => <th key={h} className="text-left p-2 whitespace-nowrap">{h}</th>)}</tr></thead>
+                                            <tbody>{sourceRecords.archived_records.map((row, i) => <tr key={i} className="border-t border-white/10">
+                                                {[row.date, row.doc, row.record_type, row['06:00_kg'], row['09:30_kg'], row['13:00_kg'], row['16:30_kg'], row['19:00_kg'], row.total_feed_kg, row.ammonia, [row.ph_am, row.ph_pm].filter(Boolean).join(' / '), row.abw_g, row.remarks, row.cost_item, row.cost_quantity, row.cost_amount_php, row.review, row.source_file].map((value, j) => <td key={j} className="p-2 whitespace-nowrap">{value === '' || value == null ? '—' : value}</td>)}
+                                            </tr>)}</tbody></table>
+                                    </div>
+                                </details>
+                            )}
                             <details className="glass-card rounded-xl p-4">
                                 <summary className="cursor-pointer font-semibold">Production costs ({sourceRecords.cost_rows?.length || 0} source rows)</summary>
                                 <p className="mt-2 text-xs text-slate-400">Amounts are recorded Philippine pesos. Undated rows stay undated; source totals may include items above them.</p>

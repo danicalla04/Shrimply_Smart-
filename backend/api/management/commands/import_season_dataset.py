@@ -95,6 +95,7 @@ class Command(BaseCommand):
                         'feeding_days': batch['feeding_days'],
                         'sampling_rows': batch['sampling_rows'],
                         'all_records': batch.get('all_records', []),
+                        'archived_records': batch.get('archived_records', []),
                         'water_days': batch.get('water_days', []),
                         'cost_rows': batch.get('cost_rows', []),
                         'feeding_source': batch['feeding_source'][:160],

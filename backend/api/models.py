@@ -808,6 +808,7 @@ class SeasonDataset(models.Model):
     feeding_days = models.JSONField(default=list)
     sampling_rows = models.JSONField(default=list)
     all_records = models.JSONField(default=list)
+    archived_records = models.JSONField(default=list)
     water_days = models.JSONField(default=list)
     cost_rows = models.JSONField(default=list)
     feeding_source = models.CharField(max_length=160, blank=True)
