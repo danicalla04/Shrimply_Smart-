@@ -1378,6 +1378,29 @@ class FeederDailyPortionTests(APITestCase):
         self.assertEqual(self.feeder.next_feed_at, due_at)
         self.assertFalse(FeedingLog.objects.filter(feeder=self.feeder).exists())
 
+    def test_status_only_on_reading_does_not_block_a_scheduled_feed(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.utils import timezone
+        from .feeder_schedule import process_due_feeder
+        from .models import FeederTelemetry, FeedingLog
+
+        due_at = timezone.now() - timedelta(seconds=10)
+        self.feeder.auto_enabled = True
+        self.feeder.next_feed_at = due_at
+        self.feeder.capacity_current = 0
+        self.feeder.save()
+        FeederTelemetry.objects.create(
+            device_id='wemos-poller', motor_state='ON', distance_cm=21.2,
+        )
+
+        with patch('api.feeder_schedule.enqueue_servo_job', return_value=123) as enqueue:
+            result = process_due_feeder(self.feeder.pk)
+
+        self.assertEqual(result.status, 'requested')
+        self.assertEqual(FeedingLog.objects.filter(feeder=self.feeder).count(), 1)
+        enqueue.assert_called_once()
+
     def test_dispense_summary_excludes_plan_and_hardware_test(self):
         from .models import FeedingLog
         for grams, notes in [(150, 'Manual feeding'), (25, 'Auto feeding'), (999, 'Applied ML today feed plan: 0.999 kg'), (500, 'Servo feed: test')]:

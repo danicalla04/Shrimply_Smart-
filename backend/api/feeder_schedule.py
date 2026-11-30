@@ -50,7 +50,9 @@ def process_due_feeder(feeder_id, now=None):
             return result
 
         if FeederTelemetry.objects.filter(
-            device_id='wemos-poller', motor_state='ON', run_stopped_at__isnull=True,
+            device_id='wemos-poller', motor_state='ON',
+            run_started_at__isnull=False, run_seconds__isnull=False,
+            run_stopped_at__isnull=True,
         ).exists():
             result.status = 'feeder_busy'
             return result
