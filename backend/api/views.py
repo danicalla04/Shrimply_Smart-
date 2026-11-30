@@ -47,6 +47,42 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
+def _valid_batch_feed_row(row):
+    flags = str(row.get('quality_flags') or '').split(';')
+    review = str(row.get('review') or '').split(';')
+    return 'date_disagrees_with_doc' not in {part.strip() for part in flags + review}
+
+
+def _batch_feed_timestamp(row):
+    """Use the last recorded feeding slot to order a workbook day against feeder logs."""
+    try:
+        day = date.fromisoformat(str(row['date']))
+    except (KeyError, TypeError, ValueError):
+        return None
+    clock = time.min
+    for field, hour, minute in (
+        ('06:00_kg', 6, 0), ('09:30_kg', 9, 30), ('13:00_kg', 13, 0),
+        ('16:30_kg', 16, 30), ('19:00_kg', 19, 0),
+    ):
+        try:
+            if float(row.get(field) or 0) > 0:
+                clock = time(hour, minute)
+        except (TypeError, ValueError):
+            continue
+    return timezone.make_aware(datetime.combine(day, clock))
+
+
+def _season_feeding_logs(logs, season):
+    if season is None:
+        return logs
+    start = timezone.make_aware(datetime.combine(season.start_date, time.min))
+    logs = logs.filter(timestamp__gte=start)
+    if season.end_date:
+        end = timezone.make_aware(datetime.combine(season.end_date + timedelta(days=1), time.min))
+        logs = logs.filter(timestamp__lt=end)
+    return logs
+
+
 def _noon_to_noon_window(day):
     """Daily window 12:00 → 12:00 for `day`: [day 12:00, day+1 12:00)."""
     start = timezone.make_aware(datetime.combine(day, time(12, 0, 0)))
@@ -1317,10 +1353,17 @@ class FeederViewSet(viewsets.ModelViewSet):
             if not feeder:
                 return Response({'logs': []})
 
-            limit = int(request.GET.get('limit', 50))
-            logs = feeder.feeding_logs.all()[:limit]
+            limit = max(1, min(int(request.GET.get('limit', 50)), 500))
+            season_id = request.GET.get('season_id')
+            season = Season.objects.filter(pk=season_id).first() if season_id else None
+            if season_id and season is None:
+                return Response({'error': 'Season not found.'}, status=404)
+            logs = _season_feeding_logs(feeder.feeding_logs.all(), season)
+            logs = logs.exclude(notes__startswith='Applied ML today feed plan:').exclude(notes__startswith='Servo feed:')
+            total = logs.count()
+            logs = logs[:limit]
             serializer = FeedingLogSerializer(logs, many=True)
-            return Response({'logs': serializer.data, 'total': feeder.feeding_logs.count()})
+            return Response({'logs': serializer.data, 'total': total})
         except Exception as e:
             return Response({'error': str(e)}, status=500)
 
@@ -1378,24 +1421,64 @@ class FeederViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def dispense_summary(self, request):
-        """Recorded feed amounts, including manual entries and feeder commands."""
+        """Combine imported daily batch records with feeder and manual entries."""
         feeder = self.queryset.first()
-        if feeder is None:
-            return Response({'today_grams': 0, 'total_grams': 0, 'last_grams': None, 'last_at': None,
-                             'last_command_grams': None, 'last_command_at': None, 'count_today': 0})
-        logs = feeder.feeding_logs.exclude(notes__startswith='Applied ML today feed plan:').exclude(notes__startswith='Servo feed:')
+        season_id = request.GET.get('season_id')
+        season = (Season.objects.filter(pk=season_id).first() if season_id
+                  else Season.objects.filter(is_active=True).first())
+        if season_id and season is None:
+            return Response({'error': 'Season not found.'}, status=404)
+        logs = (feeder.feeding_logs.all() if feeder else FeedingLog.objects.none())
+        logs = _season_feeding_logs(logs, season)
+        logs = logs.exclude(notes__startswith='Applied ML today feed plan:').exclude(notes__startswith='Servo feed:')
         today_start = timezone.localtime(timezone.now()).replace(hour=0, minute=0, second=0, microsecond=0)
         today_logs = logs.filter(timestamp__gte=today_start, timestamp__lt=today_start + timedelta(days=1))
         latest = logs.first()
         last_command = logs.filter(is_manual_entry=False).first()
+        system_total = logs.aggregate(total=Sum('portion_grams'))['total'] or 0
+        system_today = today_logs.aggregate(total=Sum('portion_grams'))['total'] or 0
+        workbook_total = workbook_today = workbook_count = workbook_today_count = 0
+        workbook_latest = None
+        dataset = SeasonDataset.objects.filter(season=season).first() if season else None
+        for row in (dataset.feeding_days or []) if dataset else []:
+            if not isinstance(row, dict) or not _valid_batch_feed_row(row):
+                continue
+            stamp = _batch_feed_timestamp(row)
+            if stamp is None or stamp.date() < season.start_date or (season.end_date and stamp.date() > season.end_date):
+                continue
+            try:
+                grams = round(float(row.get('total_feed_kg') or 0) * 1000)
+            except (TypeError, ValueError):
+                continue
+            if grams <= 0:
+                continue
+            workbook_total += grams
+            workbook_count += 1
+            if stamp.date() == today_start.date():
+                workbook_today += grams
+                workbook_today_count += 1
+            if workbook_latest is None or stamp > workbook_latest[0]:
+                workbook_latest = (stamp, grams)
+        last_source = 'feeder' if latest else None
+        last_at = latest.timestamp if latest else None
+        last_grams = latest.portion_grams if latest else None
+        if workbook_latest and (last_at is None or workbook_latest[0] > last_at):
+            last_at, last_grams = workbook_latest
+            last_source = 'workbook'
         return Response({
-            'today_grams': today_logs.aggregate(total=Sum('portion_grams'))['total'] or 0,
-            'total_grams': logs.aggregate(total=Sum('portion_grams'))['total'] or 0,
-            'last_grams': latest.portion_grams if latest else None,
-            'last_at': latest.timestamp.isoformat() if latest else None,
+            'today_grams': system_today + workbook_today,
+            'total_grams': system_total + workbook_total,
+            'last_grams': last_grams,
+            'last_at': last_at.isoformat() if last_at else None,
+            'last_source': last_source,
             'last_command_grams': last_command.portion_grams if last_command else None,
             'last_command_at': last_command.timestamp.isoformat() if last_command else None,
-            'count_today': today_logs.count(),
+            'count_today': today_logs.count() + workbook_today_count,
+            'record_count': logs.count() + workbook_count,
+            'system_grams': system_total,
+            'workbook_grams': workbook_total,
+            'season_id': season.pk if season else None,
+            'season_name': season.name if season else None,
             'basis': 'recorded_feed_amounts',
         })
 
@@ -2871,20 +2954,15 @@ class SeasonViewSet(viewsets.ModelViewSet):
         # Keep disputed source rows in the database for audit, but omit the
         # feed records whose calendar dates conflict with their DOC values.
         # Both Ponds and Analytics read this endpoint.
-        def valid_feed_date(row):
-            flags = str(row.get('quality_flags') or '').split(';')
-            review = str(row.get('review') or '').split(';')
-            return 'date_disagrees_with_doc' not in {part.strip() for part in flags + review}
-
         return Response({
             'batch_number': dataset.batch_number,
             'feeding_source': dataset.feeding_source,
             'sampling_source': dataset.sampling_source,
             'water_source': dataset.water_source,
             'cost_source': dataset.cost_source,
-            'feeding_days': [row for row in dataset.feeding_days if valid_feed_date(row)],
+            'feeding_days': [row for row in dataset.feeding_days if _valid_batch_feed_row(row)],
             'sampling_rows': dataset.sampling_rows,
-            'all_records': [row for row in dataset.all_records if valid_feed_date(row)],
+            'all_records': [row for row in dataset.all_records if _valid_batch_feed_row(row)],
             'archived_records': dataset.archived_records,
             'water_days': dataset.water_days,
             'cost_rows': dataset.cost_rows,

@@ -1406,6 +1406,78 @@ class FeederDailyPortionTests(APITestCase):
         self.assertIn('15%', alert.message)
 
 
+class CombinedBatchFeedingSummaryTests(APITestCase):
+    def setUp(self):
+        from datetime import timedelta
+        from django.contrib.auth.models import User
+        from django.utils import timezone
+        from .models import Feeder, Season, SeasonDataset
+
+        self.client.force_authenticate(User.objects.create_user('batch_feed_admin', is_staff=True))
+        self.feeder = Feeder.objects.create(auto_enabled=False, capacity_current=1000)
+        self.today = timezone.localdate()
+        self.season = Season.objects.create(
+            name='Current batch', start_date=self.today - timedelta(days=10), is_active=True,
+        )
+        self.previous = Season.objects.create(
+            name='Previous batch', start_date=self.today - timedelta(days=30),
+            end_date=self.today - timedelta(days=11), is_active=False,
+        )
+        SeasonDataset.objects.create(season=self.season, batch_number=16, feeding_days=[
+            {'date': (self.today - timedelta(days=1)).isoformat(), 'total_feed_kg': 2,
+             '06:00_kg': 1, '19:00_kg': 1},
+            {'date': self.today.isoformat(), 'total_feed_kg': 3,
+             '06:00_kg': 1, '19:00_kg': 2},
+            {'date': self.today.isoformat(), 'total_feed_kg': 99,
+             'quality_flags': 'date_disagrees_with_doc'},
+        ])
+        SeasonDataset.objects.create(season=self.previous, batch_number=15, feeding_days=[
+            {'date': (self.today - timedelta(days=12)).isoformat(), 'total_feed_kg': 4,
+             '19:00_kg': 4},
+        ])
+
+    def add_log(self, grams, stamp, notes='Manual record'):
+        from .models import FeedingLog
+
+        return FeedingLog.objects.create(
+            feeder=self.feeder, timestamp=stamp, portion_grams=grams,
+            capacity_before=1000, capacity_after=1000, notes=notes,
+            feed_type='manual', is_manual_entry=True,
+        )
+
+    def test_current_batch_combines_source_and_system_and_uses_latest_record(self):
+        from datetime import datetime, time, timedelta
+        from django.utils import timezone
+
+        self.add_log(250, timezone.make_aware(datetime.combine(self.today, time(20, 0))))
+        self.add_log(100, timezone.make_aware(datetime.combine(self.today - timedelta(days=1), time(10, 0))))
+        self.add_log(500, timezone.make_aware(datetime.combine(self.today - timedelta(days=12), time(20, 0))))
+        self.add_log(999, timezone.make_aware(datetime.combine(self.today, time(21, 0))),
+                     'Applied ML today feed plan: 0.999 kg')
+
+        summary = self.client.get('/api/feeder/dispense_summary/').data
+        self.assertEqual(summary['total_grams'], 5350)
+        self.assertEqual(summary['today_grams'], 3250)
+        self.assertEqual(summary['record_count'], 4)
+        self.assertEqual(summary['last_grams'], 250)
+        self.assertEqual(summary['last_source'], 'feeder')
+        self.assertEqual(summary['workbook_grams'], 5000)
+        self.assertEqual(summary['season_name'], 'Current batch')
+
+        history = self.client.get(f'/api/feeder/feeding_history/?season_id={self.season.pk}').data
+        self.assertEqual(history['total'], 2)
+
+    def test_selected_previous_batch_and_workbook_latest(self):
+        from datetime import datetime, time, timedelta
+        from django.utils import timezone
+
+        self.add_log(500, timezone.make_aware(datetime.combine(self.today - timedelta(days=12), time(18, 0))))
+        summary = self.client.get(f'/api/feeder/dispense_summary/?season_id={self.previous.pk}').data
+        self.assertEqual(summary['total_grams'], 4500)
+        self.assertEqual(summary['last_grams'], 4000)
+        self.assertEqual(summary['last_source'], 'workbook')
+        self.assertEqual(summary['record_count'], 2)
+
 class FeederRateRecalibrationTests(APITestCase):
     def test_old_default_is_updated_but_custom_rate_is_preserved(self):
         from importlib import import_module

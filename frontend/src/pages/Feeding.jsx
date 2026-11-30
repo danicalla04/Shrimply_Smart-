@@ -30,6 +30,11 @@ const HISTORICAL_FEED_SLOTS = [
   ['16:30_kg', '4:30 PM'], ['19:00_kg', '7:00 PM'],
 ];
 
+function workbookFeedTime(row) {
+  const lastSlot = [...HISTORICAL_FEED_SLOTS].reverse().find(([field]) => Number(row[field]) > 0);
+  return new Date(`${row.date}T${lastSlot ? lastSlot[0].slice(0, 5) : '00:00'}:00`).getTime();
+}
+
 function formatFeedDuration(grams, rate) {
   const seconds = Number(grams) * 60 / Number(rate || DEFAULT_FEED_RATE_GRAMS_PER_MINUTE);
   if (!Number.isFinite(seconds) || seconds <= 0) return 'Unavailable';
@@ -113,7 +118,7 @@ export default function Feeding() {
     ...feedingHistory.map(feed => ({ kind: 'feeder', key: `feeder-${feed.id}`, sortTime: new Date(feed.timestamp).getTime(), feed })),
     ...historicalFeedingDays.map((row, index) => ({
       kind: 'workbook', key: `workbook-${historySeasonId}-${row.date}-${row.doc}-${index}`,
-      sortTime: new Date(`${row.date}T23:59:59`).getTime(), row,
+      sortTime: workbookFeedTime(row), row,
     })),
   ].sort((a, b) => b.sortTime - a.sortTime), [feedingHistory, historicalFeedingDays, historySeasonId]);
   const [feedTotal, setFeedTotal] = useState(0);
@@ -160,9 +165,10 @@ export default function Feeding() {
   };
 
   const refreshFeedingRecords = async () => {
+    const seasonId = activeTab === 'history' ? historySeasonId : '';
     const [history, summary] = await Promise.all([
-      fetchFeedingHistory(100),
-      fetchDispenseSummary(),
+      fetchFeedingHistory(100, seasonId),
+      fetchDispenseSummary(seasonId),
     ]);
     applyFeedingHistory(history);
     setDispenseSummary(summary);
@@ -749,17 +755,22 @@ export default function Feeding() {
   }, 1000);
 
   useInterval(() => {
-    fetchDispenseSummary().then(setDispenseSummary).catch(() => {});
+    fetchDispenseSummary(activeTab === 'history' ? historySeasonId : '').then(setDispenseSummary).catch(() => {});
   }, activeTab === 'controls' ? 2000 : 10000);
 
   useInterval(() => {
-    fetchFeedingHistory(100).then(applyFeedingHistory).catch(() => {});
+    fetchFeedingHistory(100, historySeasonId).then(applyFeedingHistory).catch(() => {});
   }, activeTab === 'history' ? 10000 : null);
 
   useEffect(() => {
-    if (activeTab === 'history') {
-      fetchFeedingHistory(100).then(applyFeedingHistory).catch(() => {});
-    }
+    if (activeTab !== 'history' || !historySeasonId) return;
+    fetchFeedingHistory(100, historySeasonId).then(applyFeedingHistory).catch(() => {});
+    fetchDispenseSummary(historySeasonId).then(setDispenseSummary).catch(() => {});
+  }, [activeTab, historySeasonId]);
+
+  useEffect(() => {
+    if (activeTab === 'history') return;
+    fetchDispenseSummary().then(setDispenseSummary).catch(() => {});
   }, [activeTab]);
 
   useEffect(() => {
@@ -911,13 +922,13 @@ export default function Feeding() {
               <span className="text-2xl">📈</span>
             </div>
             <div className="text-right">
-              <div className="text-3xl font-bold text-slate-800">{feedTotal}</div>
+              <div className="text-3xl font-bold text-slate-800">{dispenseSummary?.record_count ?? feedTotal}</div>
               <div className="text-sm text-slate-500">{t('totalFeeds')}</div>
             </div>
           </div>
           <h3 className="text-lg font-semibold text-slate-800 mb-1">{t('feedHistory')}</h3>
           <div className="text-sm text-slate-600">
-            {state.lastFedAt ? `${t('lastFeed')}: ${new Date(state.lastFedAt).toLocaleString()}` : t('noFeedsYet')}
+            {dispenseSummary?.last_at ? `${t('lastFeed')}: ${new Date(dispenseSummary.last_at).toLocaleString()}` : t('noFeedsYet')}
           </div>
         </div>
       </div>
@@ -1046,10 +1057,10 @@ export default function Feeding() {
               <h3 className="text-xl font-bold mb-3">Recorded feed amounts</h3>
               <div className="grid gap-4 sm:grid-cols-3">
                 <div><p className="text-sm text-cyan-200/70">Today</p><p className="text-3xl font-bold text-cyan-100">{dispenseSummary ? `${(Number(dispenseSummary.today_grams) / 1000).toFixed(3)} kg` : 'Loading...'}</p></div>
-                <div><p className="text-sm text-cyan-200/70">Latest feeding record</p><p className="text-2xl font-bold text-cyan-100">{dispenseSummary?.last_grams != null ? `${Number(dispenseSummary.last_grams).toLocaleString()} g` : 'None yet'}</p>{dispenseSummary?.last_at && <p className="mt-1 text-xs text-cyan-200/60">{new Date(dispenseSummary.last_at).toLocaleString()}</p>}</div>
+                <div><p className="text-sm text-cyan-200/70">Latest feeding record</p><p className="text-2xl font-bold text-cyan-100">{dispenseSummary?.last_grams != null ? `${(Number(dispenseSummary.last_grams) / 1000).toLocaleString()} kg` : 'None yet'}</p>{dispenseSummary?.last_at && <p className="mt-1 text-xs text-cyan-200/60">{new Date(dispenseSummary.last_at).toLocaleString()} · {dispenseSummary.last_source === 'workbook' ? 'Batch workbook day' : 'Feeder/manual entry'}</p>}</div>
                 <div><p className="text-sm text-cyan-200/70">All recorded feed</p><p className="text-2xl font-bold text-cyan-100">{dispenseSummary ? `${(Number(dispenseSummary.total_grams) / 1000).toFixed(3)} kg` : 'Loading...'}</p></div>
               </div>
-              <p className="mt-3 text-xs text-cyan-200/60">Totals include feeder commands and manual entries. A load cell is needed to measure what physically reaches the pond.</p>
+              <p className="mt-3 text-xs text-cyan-200/60">{dispenseSummary?.season_name || 'All records'}: {((Number(dispenseSummary?.workbook_grams) || 0) / 1000).toLocaleString()} kg from batch records + {((Number(dispenseSummary?.system_grams) || 0) / 1000).toLocaleString()} kg from feeder/manual entries. These are recorded amounts; a load cell is needed to measure what reached the pond.</p>
             </div>
             {/* Auto Mode Toggle */}
             <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-white via-green-50 to-emerald-50 p-6 shadow-lg border border-green-100">

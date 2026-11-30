@@ -121,8 +121,9 @@ export async function updateFeederSettings(settings) {
   }
 }
 
-export async function fetchDispenseSummary() {
-  const response = await authService.apiCall(`${API_BASE}/feeder/dispense_summary/`)
+export async function fetchDispenseSummary(seasonId = '') {
+  const query = seasonId ? `?season_id=${encodeURIComponent(seasonId)}` : ''
+  const response = await authService.apiCall(`${API_BASE}/feeder/dispense_summary/${query}`)
   if (response && typeof response.json === 'function') {
     const data = await response.json()
     if (!response.ok) throw new Error(data.error || 'Could not load feed total')
@@ -203,9 +204,10 @@ export async function processAutoFeedTick() {
   return normalizeFeederData(data)
 }
 
-export async function fetchFeedingHistory(limit = 50) {
+export async function fetchFeedingHistory(limit = 50, seasonId = '') {
   try {
-    const response = await authService.apiCall(`${API_BASE}/feeder/feeding_history/?limit=${limit}`)
+    const query = seasonId ? `&season_id=${encodeURIComponent(seasonId)}` : ''
+    const response = await authService.apiCall(`${API_BASE}/feeder/feeding_history/?limit=${limit}${query}`)
     if (response && typeof response.json === 'function') {
       const data = await response.json()
       const logs = data.logs || []
