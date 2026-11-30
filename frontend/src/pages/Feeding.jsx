@@ -23,6 +23,12 @@ import { wemosApi } from '../services/wemos';
 import { commandFeedProgress } from '../services/feedingProgress';
 import { getChannelsWebSocketUrl } from '../services/apiConfig';
 import { alertWebSocket } from '../services/alertWebSocket';
+import { getSeasonSourceRecords, listSeasons } from '../services/seasonBackend';
+
+const HISTORICAL_FEED_SLOTS = [
+  ['06:00_kg', '6:00 AM'], ['09:30_kg', '9:30 AM'], ['13:00_kg', '1:00 PM'],
+  ['16:30_kg', '4:30 PM'], ['19:00_kg', '7:00 PM'],
+];
 
 function formatFeedDuration(grams, rate) {
   const seconds = Number(grams) * 60 / Number(rate || DEFAULT_FEED_RATE_GRAMS_PER_MINUTE);
@@ -98,6 +104,11 @@ export default function Feeding() {
   const autoModeVersionRef = useRef(0);
   const [now, setNow] = useState(Date.now());
   const [feedingHistory, setFeedingHistory] = useState([]);
+  const [historySeasons, setHistorySeasons] = useState([]);
+  const [historySeasonId, setHistorySeasonId] = useState('');
+  const [historicalFeedingDays, setHistoricalFeedingDays] = useState([]);
+  const [historicalLoading, setHistoricalLoading] = useState(false);
+  const [historicalError, setHistoricalError] = useState('');
   const [feedTotal, setFeedTotal] = useState(0);
   const [dispenseSummary, setDispenseSummary] = useState(null);
   const [manualAmountKg, setManualAmountKg] = useState('');
@@ -333,7 +344,7 @@ export default function Feeding() {
   const exportHistoryExcel = async () => {
     try {
       const logs = await fetchFeedingHistory(200);
-      if (!logs.length) {
+      if (!logs.length && !historicalFeedingDays.length) {
         flash('No feeding history to export', 'error');
         return;
       }
@@ -375,6 +386,17 @@ export default function Feeding() {
       ];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Feeding History');
+      if (historicalFeedingDays.length) {
+        const batchRows = [
+          ['Date', 'DOC', ...HISTORICAL_FEED_SLOTS.map(([, label]) => `${label} (kg)`), 'Total (kg)'],
+          ...historicalFeedingDays.map(row => [
+            row.date, row.doc, ...HISTORICAL_FEED_SLOTS.map(([field]) => row[field] ?? ''), row.total_feed_kg ?? '',
+          ]),
+        ];
+        const batchSheet = XLSX.utils.aoa_to_sheet(batchRows);
+        batchSheet['!cols'] = Array.from({ length: 8 }, () => ({ wch: 17 }));
+        XLSX.utils.book_append_sheet(wb, batchSheet, 'Batch Feed Records');
+      }
       XLSX.writeFile(wb, `feeding_history_${todayISO()}.xlsx`);
       flash('Excel downloaded', 'success');
     } catch (e) {
@@ -385,7 +407,7 @@ export default function Feeding() {
   const exportHistoryPdf = async () => {
     try {
       const logs = await fetchFeedingHistory(200);
-      if (!logs.length && !(todayPlan?.date === todayISO())) {
+      if (!logs.length && !historicalFeedingDays.length && !(todayPlan?.date === todayISO())) {
         flash('No feeding history to print', 'error');
         return;
       }
@@ -404,6 +426,11 @@ export default function Feeding() {
           <td>${(f.notes || '').replace(/</g, '&lt;')}</td>
         </tr>`;
       }).join('');
+      const batchRows = historicalFeedingDays.map(row => `<tr>
+        <td>${row.date}</td><td>${row.doc ?? ''}</td>
+        ${HISTORICAL_FEED_SLOTS.map(([field]) => `<td style="text-align:right">${row[field] ?? ''}</td>`).join('')}
+        <td style="text-align:right">${row.total_feed_kg ?? ''}</td>
+      </tr>`).join('');
 
       const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/>
         <title>Feeding History</title>
@@ -435,6 +462,9 @@ export default function Feeding() {
           <thead><tr><th>#</th><th>Date</th><th>Time</th><th>Type</th><th>Portion</th><th>Notes</th></tr></thead>
           <tbody>${historyRows || '<tr><td colspan="6">No feed events</td></tr>'}</tbody>
         </table>
+        ${historicalFeedingDays.length ? `<h2>Imported batch feeding records (kg)</h2>
+        <table><thead><tr><th>Date</th><th>DOC</th>${HISTORICAL_FEED_SLOTS.map(([, label]) => `<th>${label}</th>`).join('')}<th>Total</th></tr></thead>
+        <tbody>${batchRows}</tbody></table>` : ''}
         <script>window.onload=function(){window.print();}</script>
         </body></html>`;
       const w = window.open('', '_blank', 'width=900,height=700');
@@ -724,6 +754,35 @@ export default function Feeding() {
       fetchFeedingHistory(100).then(applyFeedingHistory).catch(() => {});
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'history') return;
+    let active = true;
+    listSeasons()
+      .then(data => {
+        if (!active) return;
+        const seasons = data?.results || data || [];
+        setHistorySeasons(seasons);
+        setHistorySeasonId(current => current || String(seasons.find(season => season.is_active)?.id || seasons[seasons.length - 1]?.id || ''));
+      })
+      .catch(() => { if (active) setHistoricalError('Could not load batch list.'); });
+    return () => { active = false; };
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'history' || !historySeasonId) return;
+    let active = true;
+    setHistoricalLoading(true);
+    setHistoricalError('');
+    setHistoricalFeedingDays([]);
+    getSeasonSourceRecords(historySeasonId)
+      .then(data => {
+        if (active) setHistoricalFeedingDays([...(data?.feeding_days || [])].sort((a, b) => b.date.localeCompare(a.date)));
+      })
+      .catch(() => { if (active) setHistoricalError('Could not load batch feeding records.'); })
+      .finally(() => { if (active) setHistoricalLoading(false); });
+    return () => { active = false; };
+  }, [activeTab, historySeasonId]);
 
   useEffect(() => {
     lastTelemetryRef.current = lastTelemetryTimestamp;
@@ -1455,7 +1514,8 @@ export default function Feeding() {
                 </button>
               </form>
             )}
-            <div className="space-y-3 max-h-[600px] overflow-y-auto relative z-10 custom-scrollbar pr-2">
+            <h4 className="relative z-10 mb-3 text-lg font-bold text-slate-800">Feeder and manual entries</h4>
+            <div className="space-y-3 max-h-[400px] overflow-y-auto relative z-10 custom-scrollbar pr-2">
               {feedingHistory.length === 0 ? (
                 <div className="text-center py-16">
                   <div className="text-6xl mb-4">📋</div>
@@ -1508,6 +1568,45 @@ export default function Feeding() {
                 ))
               )}
             </div>
+            <section className="relative z-10 mt-8 rounded-xl border border-cyan-900/60 bg-slate-950 p-4 text-slate-100">
+              <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
+                <div>
+                  <h4 className="text-lg font-bold">Recorded batch feeding history</h4>
+                  <p className="text-xs text-cyan-100/70 mt-1">Daily feed amounts from the imported farm workbook. These are historical records, not feeder commands.</p>
+                </div>
+                <label className="text-sm text-cyan-100/80">
+                  Batch
+                  <select value={historySeasonId} onChange={event => setHistorySeasonId(event.target.value)}
+                    className="ml-2 rounded-lg border border-cyan-800 bg-slate-900 px-3 py-2 text-slate-100">
+                    {historySeasons.map(season => <option key={season.id} value={season.id}>{season.name}</option>)}
+                  </select>
+                </label>
+              </div>
+              {historicalError && <p className="text-sm text-rose-300 mb-3">{historicalError}</p>}
+              {historicalLoading ? <p className="text-sm text-slate-400 py-8 text-center">Loading batch feeding records...</p> : historicalFeedingDays.length ? <>
+                <p className="text-sm text-cyan-100/80 mb-3">
+                  {historicalFeedingDays.length} recorded days · {historicalFeedingDays.reduce((sum, row) => sum + (Number(row.total_feed_kg) || 0), 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} kg recorded
+                </p>
+                <div className="max-h-[500px] overflow-auto rounded-lg border border-slate-700">
+                  <table className="w-full min-w-[850px] text-sm">
+                    <thead className="sticky top-0 bg-slate-900 text-cyan-200">
+                      <tr>
+                        <th className="p-3 text-left">Date</th><th className="p-3 text-left">DOC</th>
+                        {HISTORICAL_FEED_SLOTS.map(([, label]) => <th key={label} className="p-3 text-right">{label}</th>)}
+                        <th className="p-3 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {historicalFeedingDays.map((row, index) => <tr key={`${row.date}-${row.doc}-${index}`} className="border-t border-slate-800 hover:bg-slate-900/70">
+                        <td className="p-3 whitespace-nowrap">{row.date}</td><td className="p-3">{row.doc ?? '—'}</td>
+                        {HISTORICAL_FEED_SLOTS.map(([field]) => <td key={field} className="p-3 text-right">{row[field] == null ? '—' : `${row[field]} kg`}</td>)}
+                        <td className="p-3 text-right font-bold text-emerald-300">{row.total_feed_kg == null ? '—' : `${row.total_feed_kg} kg`}</td>
+                      </tr>)}
+                    </tbody>
+                  </table>
+                </div>
+              </> : !historicalError && <p className="text-sm text-slate-400 py-8 text-center">No imported daily feeding records for this batch.</p>}
+            </section>
           </div>
         )}
       </div>
