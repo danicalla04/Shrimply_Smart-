@@ -15,12 +15,6 @@ DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'season_records.json'
 
 
 def start_date_for(batch):
-    if batch.get('sampling_rows') and str(batch['sampling_rows'][0].get('batch')) == '15':
-        accepted = [date.fromisoformat(row['sample_date']) - timedelta(days=int(row['doc']) - 1)
-                    for row in batch['sampling_rows'] if row.get('sample_date') and row.get('doc')
-                    and row.get('date_status') == 'accepted']
-        if accepted:
-            return Counter(accepted).most_common(1)[0][0]
     days = batch['feeding_days']
     if days:
         first = min(days, key=lambda row: row['doc'])
@@ -69,6 +63,9 @@ class Command(BaseCommand):
             if options['dry_run']:
                 continue
             with transaction.atomic():
+                if number == 15 and season is not None and season.start_date != start:
+                    season.start_date = start
+                    season.save(update_fields=['start_date'])
                 if season is None:
                     sample_dates = [date.fromisoformat(row['sample_date']) for row in batch['sampling_rows']
                                     if row.get('sample_date')]
