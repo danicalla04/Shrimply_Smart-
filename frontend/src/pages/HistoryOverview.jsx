@@ -835,7 +835,7 @@ const HistoryOverview = () => {
                         <div className="space-y-5 mt-6">
                             <h3 className="text-lg font-semibold">Batch {sourceRecords.batch_number || 'unlinked'} source records</h3>
                             {sourceRecords.batch_number === 15 && <p className="text-sm text-slate-300">Completed Batch 15: stocked May 30, 2026, first feed May 31, and close harvest August 21. Total harvest: 5,581 kg from the production workbook.</p>}
-                            {sourceRecords.batch_number === 16 && <p className="text-sm text-amber-300">Current Batch 16 starts September 18, 2026, inferred from its October 17 sampling at DOC 30. The sampling source is still labeled BATCH15; its later dates and stock count distinguish this cycle.</p>}
+                            {sourceRecords.batch_number === 16 && <p className="text-sm text-slate-300">Batch 16's feeding chart starts September 18, 2026 (DOC 1), matching the October 17 sample at DOC 30. Blank feed-time rows with formula zeros are excluded. The sampling source sheet is still labeled BATCH15.</p>}
                             <p className="text-sm text-slate-400">{sourceRecords.feeding_source || sourceRecords.message || 'No feeding source'} · {sourceRecords.sampling_source || 'No sampling source'}</p>
                             <details open className="glass-card rounded-xl p-4">
                                 <summary className="cursor-pointer font-semibold">This season's records ({(sourceRecords.all_records || []).filter(row => row.date).length})</summary>

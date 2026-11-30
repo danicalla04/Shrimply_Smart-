@@ -1328,7 +1328,7 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(Season.objects.get(name='Batch 15').current_shrimp_quantity, 241844)
         self.assertEqual(Season.objects.get(name='Batch 8').total_harvest_kg, 4890)
         self.assertEqual(Season.objects.get(name='Batch 1').total_harvest_kg, 0)
-        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1080)
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1149)
         self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 130)
         self.assertEqual(sum(len(d.water_days) for d in SeasonDataset.objects.all()), 1077)
 
@@ -1355,7 +1355,7 @@ class SeasonDatasetImportTests(APITestCase):
 
         call_command('import_season_dataset', verbosity=0)
         self.assertEqual(SeasonDataset.objects.count(), 16)
-        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1080)
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1149)
         self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 130)
         count = Season.objects.count()
         call_command('import_season_dataset', verbosity=0)
@@ -1372,8 +1372,11 @@ class SeasonDatasetImportTests(APITestCase):
         batch_16 = SeasonDataset.objects.get(batch_number=16)
         self.assertEqual(str(batch_16.season.start_date), '2026-09-18')
         self.assertEqual(len(batch_16.sampling_rows), 7)
-        self.assertEqual(batch_16.feeding_days, [])
-        self.assertEqual(batch_16.all_records[0]['date'], '2026-10-17')
+        self.assertEqual(len(batch_16.feeding_days), 69)
+        self.assertEqual(batch_16.feeding_days[0]['date'], '2026-09-18')
+        self.assertEqual(batch_16.feeding_days[-1]['date'], '2026-11-25')
+        self.assertEqual(sum(float(row['total_feed_kg']) for row in batch_16.feeding_days), 8612.75)
+        self.assertEqual(batch_16.all_records[0]['date'], '2026-09-18')
 
         self.client.force_authenticate(User.objects.create_user('dataset_admin', is_staff=True))
         response = self.client.get(f'/api/seasons/{batch_15.season_id}/source_records/')
