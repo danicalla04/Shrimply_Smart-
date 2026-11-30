@@ -1438,6 +1438,24 @@ class SeasonDatasetImportTests(APITestCase):
             'sales_php': None, 'cost_php': None, 'profit_php': None,
         })
 
+    def test_source_records_hide_feeding_dates_that_disagree_with_doc(self):
+        from django.core.management import call_command
+        from .models import SeasonDataset
+
+        call_command('import_season_dataset', verbosity=0)
+        self.client.force_authenticate(User.objects.create_user('source_reader'))
+        for number, excluded in ((2, 11), (10, 15), (14, 2)):
+            dataset = SeasonDataset.objects.get(batch_number=number)
+            response = self.client.get(f'/api/seasons/{dataset.season_id}/source_records/')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(response.data['feeding_days']), len(dataset.feeding_days) - excluded)
+            self.assertEqual(len(response.data['all_records']), len(dataset.all_records) - excluded)
+            self.assertTrue(all('date_disagrees_with_doc' not in str(row.get('quality_flags') or '')
+                                for row in response.data['feeding_days']))
+            self.assertTrue(all('date_disagrees_with_doc' not in str(row.get('review') or '')
+                                for row in response.data['all_records']))
+            self.assertEqual(len(response.data['water_days']), len(dataset.water_days))
+
     def test_import_reuses_matching_existing_season(self):
         from django.core.management import call_command
         from .models import Season, SeasonDataset
