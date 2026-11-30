@@ -887,13 +887,13 @@ export default function Feeding() {
       <div className="grid-modern mb-8">
         <div className="metric-card-modern">
           <div className="text-sm font-medium text-cyan-200/70 uppercase tracking-wide">Feed left in feeder</div>
-          <div className="mt-3 text-4xl font-bold text-cyan-100">{capPct == null ? 'Unavailable' : `${capPct}%`}</div>
-          {capPct != null && (
-            <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="Live feed remaining" aria-valuenow={capPct} aria-valuemin="0" aria-valuemax="100">
-              <div className={`h-full rounded-full ${lowFeed ? 'bg-red-500' : 'bg-cyan-400'}`} style={{ width: `${capPct}%` }} />
+          <div className="mt-3 text-4xl font-bold text-cyan-100">{feederLoaded ? `${displayPct}%` : 'Unavailable'}</div>
+          {feederLoaded && (
+            <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={capPct == null ? 'Estimated feed remaining' : 'Live feed remaining'} aria-valuenow={displayPct} aria-valuemin="0" aria-valuemax="100">
+              <div className={`h-full rounded-full ${lowFeed ? 'bg-red-500' : 'bg-cyan-400'}`} style={{ width: `${displayPct}%` }} />
             </div>
           )}
-          <p className="mt-2 text-xs text-cyan-200/60">{capPct == null ? `No fresh ultrasonic reading. Saved software estimate: ${savedCapPct}% (not a live measurement).` : 'Live level from ultrasonic sensor'}</p>
+          <p className="mt-2 text-xs text-cyan-200/60">{!feederLoaded ? 'Could not load the saved feeder level.' : capPct == null ? 'Saved software estimate; ultrasonic sensor disconnected. This is not a live measurement.' : 'Live level from ultrasonic sensor'}</p>
           <div className="mt-4 flex items-center justify-between rounded-xl border border-cyan-400/20 bg-slate-950/40 px-4 py-3">
             <span className="text-sm text-cyan-100/80">Sensor-to-feed distance</span>
             <strong className="text-xl text-cyan-100" aria-live="polite">{ultrasonicConnected ? `${ultrasonicCm.toFixed(1)} cm` : 'Unavailable'}</strong>
