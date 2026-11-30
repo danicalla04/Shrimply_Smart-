@@ -1,5 +1,5 @@
 import { usePrivileges } from '../context/PrivilegesContext'
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -109,6 +109,13 @@ export default function Feeding() {
   const [historicalFeedingDays, setHistoricalFeedingDays] = useState([]);
   const [historicalLoading, setHistoricalLoading] = useState(false);
   const [historicalError, setHistoricalError] = useState('');
+  const historyItems = useMemo(() => [
+    ...feedingHistory.map(feed => ({ kind: 'feeder', key: `feeder-${feed.id}`, sortTime: new Date(feed.timestamp).getTime(), feed })),
+    ...historicalFeedingDays.map((row, index) => ({
+      kind: 'workbook', key: `workbook-${historySeasonId}-${row.date}-${row.doc}-${index}`,
+      sortTime: new Date(`${row.date}T23:59:59`).getTime(), row,
+    })),
+  ].sort((a, b) => b.sortTime - a.sortTime), [feedingHistory, historicalFeedingDays, historySeasonId]);
   const [feedTotal, setFeedTotal] = useState(0);
   const [dispenseSummary, setDispenseSummary] = useState(null);
   const [manualAmountKg, setManualAmountKg] = useState('');
@@ -1514,17 +1521,46 @@ export default function Feeding() {
                 </button>
               </form>
             )}
-            <h4 className="relative z-10 mb-3 text-lg font-bold text-slate-800">Feeder and manual entries</h4>
-            <div className="space-y-3 max-h-[400px] overflow-y-auto relative z-10 custom-scrollbar pr-2">
-              {feedingHistory.length === 0 ? (
+            <div className="relative z-10 mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-lg font-bold text-slate-800">Feeder and manual entries</h4>
+                <p className="text-xs text-slate-500">Includes dated feed records from the selected batch workbook. Imported amounts are recorded history, not feeder commands.</p>
+              </div>
+              <label className="text-sm font-medium text-slate-300">
+                Batch
+                <select value={historySeasonId} onChange={event => setHistorySeasonId(event.target.value)}
+                  className="ml-2 rounded-lg border border-cyan-800 bg-slate-900 px-3 py-2 text-slate-100">
+                  {historySeasons.map(season => <option key={season.id} value={season.id}>{season.name}</option>)}
+                </select>
+              </label>
+            </div>
+            {historicalError && <p className="relative z-10 mb-3 text-sm text-rose-300">{historicalError}</p>}
+            <div className="space-y-3 max-h-[600px] overflow-y-auto relative z-10 custom-scrollbar pr-2">
+              {historyItems.length === 0 ? (
                 <div className="text-center py-16">
-                  <div className="text-6xl mb-4">📋</div>
-                  <div className="text-slate-500 font-medium text-lg">{t('noFeedingHistory')}</div>
-                  <div className="text-slate-400 text-sm mt-2">{t('startFeedingToSeeHistory')}</div>
+                  <div className="text-slate-500 font-medium text-lg">{historicalLoading ? 'Loading feeding records...' : t('noFeedingHistory')}</div>
+                  {!historicalLoading && <div className="text-slate-400 text-sm mt-2">Select another batch or add a manual feeding record.</div>}
                 </div>
               ) : (
-                feedingHistory.map((feed) => (
-                  <div key={feed.id} className="group relative overflow-hidden flex items-center justify-between gap-3 p-4 bg-white rounded-xl shadow-sm hover:shadow-md border border-slate-200 hover:border-blue-300 transition-all">
+                historyItems.map(item => {
+                  if (item.kind === 'workbook') return (
+                  <div key={item.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-900/60 bg-slate-950 p-4 text-slate-100">
+                    <div className="flex items-center gap-4">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-cyan-900 text-cyan-200 font-bold">DOC</div>
+                      <div>
+                        <div className="text-lg font-bold">{item.row.total_feed_kg ?? '—'} kg recorded</div>
+                        <div className="text-sm text-cyan-100/70">{historySeasons.find(season => String(season.id) === historySeasonId)?.name || 'Batch'} · DOC {item.row.doc ?? '—'} · Imported workbook</div>
+                        <div className="text-xs text-slate-400 mt-1">
+                          {HISTORICAL_FEED_SLOTS.filter(([field]) => item.row[field] != null).map(([field, label]) => `${label}: ${item.row[field]} kg`).join(' · ') || 'No individual feeding times recorded'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-sm font-bold text-cyan-100">{item.row.date}</div>
+                  </div>
+                  );
+                  const feed = item.feed;
+                  return (
+                  <div key={item.key} className="group relative overflow-hidden flex items-center justify-between gap-3 p-4 bg-white rounded-xl shadow-sm hover:shadow-md border border-slate-200 hover:border-blue-300 transition-all">
                     <div className="absolute inset-0 bg-gradient-to-r from-blue-500/0 to-cyan-500/0 group-hover:from-blue-500/5 group-hover:to-cyan-500/5 transition-all"></div>
                     <div className="flex items-center relative z-10">
                       <div className={`w-12 h-12 rounded-xl mr-4 flex items-center justify-center shadow-md ${feed.feed_type === 'manual' ? 'bg-gradient-to-br from-blue-500 to-blue-600' :
@@ -1565,48 +1601,10 @@ export default function Feeding() {
                       )}
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
-            <section className="relative z-10 mt-8 rounded-xl border border-cyan-900/60 bg-slate-950 p-4 text-slate-100">
-              <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
-                <div>
-                  <h4 className="text-lg font-bold">Recorded batch feeding history</h4>
-                  <p className="text-xs text-cyan-100/70 mt-1">Daily feed amounts from the imported farm workbook. These are historical records, not feeder commands.</p>
-                </div>
-                <label className="text-sm text-cyan-100/80">
-                  Batch
-                  <select value={historySeasonId} onChange={event => setHistorySeasonId(event.target.value)}
-                    className="ml-2 rounded-lg border border-cyan-800 bg-slate-900 px-3 py-2 text-slate-100">
-                    {historySeasons.map(season => <option key={season.id} value={season.id}>{season.name}</option>)}
-                  </select>
-                </label>
-              </div>
-              {historicalError && <p className="text-sm text-rose-300 mb-3">{historicalError}</p>}
-              {historicalLoading ? <p className="text-sm text-slate-400 py-8 text-center">Loading batch feeding records...</p> : historicalFeedingDays.length ? <>
-                <p className="text-sm text-cyan-100/80 mb-3">
-                  {historicalFeedingDays.length} recorded days · {historicalFeedingDays.reduce((sum, row) => sum + (Number(row.total_feed_kg) || 0), 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} kg recorded
-                </p>
-                <div className="max-h-[500px] overflow-auto rounded-lg border border-slate-700">
-                  <table className="w-full min-w-[850px] text-sm">
-                    <thead className="sticky top-0 bg-slate-900 text-cyan-200">
-                      <tr>
-                        <th className="p-3 text-left">Date</th><th className="p-3 text-left">DOC</th>
-                        {HISTORICAL_FEED_SLOTS.map(([, label]) => <th key={label} className="p-3 text-right">{label}</th>)}
-                        <th className="p-3 text-right">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {historicalFeedingDays.map((row, index) => <tr key={`${row.date}-${row.doc}-${index}`} className="border-t border-slate-800 hover:bg-slate-900/70">
-                        <td className="p-3 whitespace-nowrap">{row.date}</td><td className="p-3">{row.doc ?? '—'}</td>
-                        {HISTORICAL_FEED_SLOTS.map(([field]) => <td key={field} className="p-3 text-right">{row[field] == null ? '—' : `${row[field]} kg`}</td>)}
-                        <td className="p-3 text-right font-bold text-emerald-300">{row.total_feed_kg == null ? '—' : `${row.total_feed_kg} kg`}</td>
-                      </tr>)}
-                    </tbody>
-                  </table>
-                </div>
-              </> : !historicalError && <p className="text-sm text-slate-400 py-8 text-center">No imported daily feeding records for this batch.</p>}
-            </section>
           </div>
         )}
       </div>
