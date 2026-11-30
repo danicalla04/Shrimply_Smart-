@@ -59,6 +59,7 @@ const Dashboard = () => {
   const [turbidity, setTurbidity] = useState(null)
   const [tds, setTds] = useState(null)
   const [lastSensorTimestamp, setLastSensorTimestamp] = useState(null)
+  const [lastRecorded, setLastRecorded] = useState({})
   const [nowTs, setNowTs] = useState(() => Date.now())
   const [thresholds, setThresholds] = useState({})
   const [loading, setLoading] = useState(true)
@@ -89,6 +90,14 @@ const Dashboard = () => {
       const readings = resp.results || []
       if (readings.length === 0) return
       const sorted = [...readings].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))
+      const saved = {}
+      for (const field of ['temperature', 'ph', 'turbidity', 'tds']) {
+        const row = [...sorted].reverse().find((reading) =>
+          reading[field] != null && new Date(reading.timestamp).getTime() <= Date.now()
+        )
+        if (row) saved[field] = { value: normalizeSensorValue(field, row[field]), timestamp: row.timestamp }
+      }
+      setLastRecorded(saved)
       const labels = sorted.map(r => {
         const d = new Date(r.timestamp)
         return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
@@ -623,7 +632,7 @@ const Dashboard = () => {
   const overallLevel = !sensorOnline ? 'offline' : (overallQuality.status || 'offline')
   const overallTitle = !sensorOnline ? 'N/A OFFLINE' : overallQuality.title
   const overallSummary = !sensorOnline
-    ? 'No live water-quality packet from WeMos. Last saved values are shown in history only.'
+    ? 'No live water-quality packet from WeMos. The gauges show the last recorded values where available.'
     : overallQuality.tone === 'good'
       ? overallQuality.summary
       : [overallQuality.summary, overallPoorText].filter(Boolean).join(' ')
@@ -733,13 +742,17 @@ const Dashboard = () => {
       <div className="gauge-grid mb-4">
         {gauges.map((g) => {
           const level = toneOf(g.key, g.value)
+          const saved = lastRecorded[g.key]
+          const displayValue = level === 'offline' ? saved?.value ?? null : g.value
           const reading = classifySensor(g.key, g.value, thresholds)
           return (
             <div key={g.key} className="card gauge-card">
-              <GaugeRing value={sensorOnline ? g.value : null} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={level} />
+              <GaugeRing value={displayValue} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={level} />
               <h3>{g.title}</h3>
               <span className={`tone-chip ${level}`}>
-                {level === 'offline' ? 'Sensor disconnected' : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
+                {level === 'offline'
+                  ? saved ? `Last recorded ${new Date(saved.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Sensor disconnected'
+                  : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
               </span>
             </div>
           )
