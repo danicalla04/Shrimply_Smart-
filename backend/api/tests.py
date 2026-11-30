@@ -291,9 +291,15 @@ class HistoricalBatchFeedingActivityTests(APITestCase):
 class TestSensorWorkbookImportTests(APITestCase):
     def test_import_keeps_workbook_readings_out_of_live_sensors_and_alerts(self):
         from io import StringIO
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
         from django.core.management import call_command
         from .models import Alert, SensorReading, SimulatedSensorReading
 
+        SimulatedSensorReading.objects.create(
+            timestamp=datetime(2026, 10, 1, tzinfo=ZoneInfo('Asia/Manila')),
+            temperature=27.2, ph=8.35, source_file='data.xlsx',
+        )
         call_command('import_test_temperature_ph', stdout=StringIO())
         self.assertEqual(SimulatedSensorReading.objects.count(), 10049)
         self.assertEqual(SensorReading.objects.count(), 0)
@@ -303,9 +309,13 @@ class TestSensorWorkbookImportTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['count'], 10049)
         self.assertIn('simulated', response.data['source'])
+        self.assertIn('dataofsensor.xlsx', response.data['source'])
         self.assertLessEqual(len(response.data['results']), 810)
         self.assertEqual(response.data['results'][0]['temperature'], 27.2)
         self.assertEqual(response.data['results'][0]['ph'], 8.35)
+        self.assertEqual(len(response.data['latest_results']), 20)
+        self.assertEqual(response.data['latest_results'][0]['temperature'], 28.1)
+        self.assertTrue(SimulatedSensorReading.objects.filter(source_file='dataofsensor.xlsx').exists())
         call_command('import_test_temperature_ph', stdout=StringIO())
         self.assertEqual(SimulatedSensorReading.objects.count(), 10049)
         call_command('import_test_temperature_ph', delete=True, stdout=StringIO())

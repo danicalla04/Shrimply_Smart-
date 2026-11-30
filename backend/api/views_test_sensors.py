@@ -17,7 +17,8 @@ def test_sensor_history(request):
         'timestamp', 'temperature', 'ph',
     ))
     if not rows:
-        return Response({'count': 0, 'source': 'data.xlsx (simulated test data)', 'results': []})
+        return Response({'count': 0, 'source': 'dataofsensor.xlsx (simulated test data)',
+                         'results': [], 'latest_results': []})
     step = max(1, ceil(len(rows) / 800))
     selected = rows[::step]
     if selected[-1] is not rows[-1]:
@@ -31,6 +32,9 @@ def test_sensor_history(request):
         points.append({'timestamp': row['timestamp'].isoformat(),
                        'temperature': row['temperature'], 'ph': row['ph']})
         previous = row
-    return Response({'count': len(rows), 'source': 'data.xlsx (simulated test data)',
+    return Response({'count': len(rows), 'source': 'dataofsensor.xlsx (simulated test data)',
                      'first': rows[0]['timestamp'].isoformat(),
-                     'last': rows[-1]['timestamp'].isoformat(), 'results': points})
+                     'last': rows[-1]['timestamp'].isoformat(), 'results': points,
+                     'latest_results': [dict(timestamp=row['timestamp'].isoformat(),
+                                             temperature=row['temperature'], ph=row['ph'])
+                                        for row in reversed(rows[-20:])]})

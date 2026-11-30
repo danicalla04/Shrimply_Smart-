@@ -1,6 +1,6 @@
 export default function GaugeRing({ value, min = 0, max = 100, unit = '', tone = 'offline' }) {
   const n = Number(value)
-  const usable = Number.isFinite(n)
+  const usable = value !== null && value !== undefined && value !== '' && Number.isFinite(n)
   const span = max - min || 1
   const pct = usable ? Math.min(100, Math.max(0, ((n - min) / span) * 100)) : 0
   const colors = {
