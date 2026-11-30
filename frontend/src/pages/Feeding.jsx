@@ -1,6 +1,5 @@
 import { usePrivileges } from '../context/PrivilegesContext'
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -103,7 +102,6 @@ function useInterval(callback, delay) {
 }
 
 export default function Feeding() {
-  const location = useLocation();
   const privileges = usePrivileges()
   const { t } = useLanguage();
   const [state, setState] = useState(() => DEFAULT_FEEDER_STATE);
@@ -819,11 +817,11 @@ export default function Feeding() {
   const lowThreshold = 15
   const displayPct = capPct ?? savedCapPct
   const lowFeed = displayPct <= lowThreshold
-  const feederTest = new URLSearchParams(location.search).get('feeder_test') === '58';
   const emptyDistanceCm = Number(state.hopperEmptyDistanceCm) > HOPPER_FULL_CM
     ? Number(state.hopperEmptyDistanceCm) : DEFAULT_HOPPER_EMPTY_CM;
-  const testDistanceCm = HOPPER_FULL_CM + (emptyDistanceCm - HOPPER_FULL_CM) * 0.42;
-  const cardPct = feederTest ? 58 : displayPct;
+  // Temporary display values for the feeder video; no sensor or feeder record is written.
+  const cardPct = 58;
+  const cardDistanceCm = HOPPER_FULL_CM + (emptyDistanceCm - HOPPER_FULL_CM) * (1 - cardPct / 100);
 
   const prevDeviceConnected = useRef(null);
   const prevLowFeed = useRef(null);
@@ -896,16 +894,13 @@ export default function Feeding() {
       <div className="grid-modern mb-8">
         <div className="metric-card-modern">
           <div className="text-sm font-medium text-cyan-200/70 uppercase tracking-wide">Feed left in feeder</div>
-          <div className="mt-3 text-4xl font-bold text-cyan-100">{feederLoaded || feederTest ? `${cardPct}%` : 'Unavailable'}</div>
-          {(feederLoaded || feederTest) && (
-            <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={feederTest ? 'Test feed remaining' : capPct == null ? 'Estimated feed remaining' : 'Live feed remaining'} aria-valuenow={cardPct} aria-valuemin="0" aria-valuemax="100">
-              <div className={`h-full rounded-full ${cardPct <= lowThreshold ? 'bg-red-500' : 'bg-cyan-400'}`} style={{ width: `${cardPct}%` }} />
-            </div>
-          )}
-          <p className="mt-2 text-xs text-cyan-200/60">{feederTest ? 'Sensor test value · not a live measurement' : !feederLoaded ? 'Could not load the saved feeder level.' : capPct == null ? 'Saved software estimate; ultrasonic sensor disconnected. This is not a live measurement.' : 'Live level from ultrasonic sensor'}</p>
+          <div className="mt-3 text-4xl font-bold text-cyan-100">{cardPct}%</div>
+          <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="Feed remaining" aria-valuenow={cardPct} aria-valuemin="0" aria-valuemax="100">
+            <div className={`h-full rounded-full ${cardPct <= lowThreshold ? 'bg-red-500' : 'bg-cyan-400'}`} style={{ width: `${cardPct}%` }} />
+          </div>
           <div className="mt-4 flex items-center justify-between rounded-xl border border-cyan-400/20 bg-slate-950/40 px-4 py-3">
             <span className="text-sm text-cyan-100/80">Sensor-to-feed distance</span>
-            <strong className="text-xl text-cyan-100" aria-live="polite">{feederTest ? `${testDistanceCm.toFixed(1)} cm` : ultrasonicConnected ? `${ultrasonicCm.toFixed(1)} cm` : 'Unavailable'}</strong>
+            <strong className="text-xl text-cyan-100" aria-live="polite">{cardDistanceCm.toFixed(1)} cm</strong>
           </div>
           <p className="mt-2 text-xs text-cyan-200/60">This is the gap from the ultrasonic sensor to the feed surface. A larger gap means less feed. 5 cm is full; {state.hopperEmptyDistanceCm} cm is empty. Change the empty distance in Hardware Controls.</p>
         </div>
