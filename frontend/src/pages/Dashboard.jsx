@@ -51,8 +51,15 @@ function formatOfflineDuration(ms) {
   return parts.join(' ')
 }
 
+async function fetchDashboardSensors(recordedView) {
+  if (!recordedView) return fetchLatestSensors()
+  const response = await getSensorReadings(null, 1, 1, null)
+  return response.results?.[0] || {}
+}
+
 const Dashboard = () => {
   const { t } = useLanguage()
+  const recordedView = new URLSearchParams(window.location.search).get('recorded_view') === '1'
   // Core metric states (read from sensors)
   const [temperature, setTemperature] = useState(null)
   const [phLevel, setPhLevel] = useState(null)
@@ -138,11 +145,11 @@ const Dashboard = () => {
     if (showSpinner) setRefreshing(true)
     try {
       const [sensorsData, thresholdsData, qualityData, feederState, feederTelemetry] = await Promise.all([
-        fetchLatestSensors(),
+        fetchDashboardSensors(recordedView),
         fetchThresholds(),
-        getWaterQualityStatus(),
-        fetchFeederState().catch(() => null),
-        wemosApi.getLatestTelemetry().catch(() => null),
+        recordedView ? Promise.resolve(null) : getWaterQualityStatus(),
+        recordedView ? Promise.resolve(null) : fetchFeederState().catch(() => null),
+        recordedView ? Promise.resolve(null) : wemosApi.getLatestTelemetry().catch(() => null),
       ])
       applySensorPayload(sensorsData)
       setThresholds(thresholdsData)
@@ -162,6 +169,7 @@ const Dashboard = () => {
 
   // Auto-refresh full dashboard (WQ banner + thresholds + charts) every 1 minute
   useEffect(() => {
+    if (recordedView) return undefined
     const id = setInterval(() => {
       refreshDashboardData({ showSpinner: false })
     }, 60_000)
@@ -181,7 +189,7 @@ const Dashboard = () => {
     let cancelled = false
     const poll = async () => {
       try {
-        const sensorsData = await fetchLatestSensors()
+        const sensorsData = await fetchDashboardSensors(recordedView)
         if (cancelled) return
         if (sensorsData.timestamp || sensorsData.temperature != null || sensorsData.tds != null) {
           setTemperature(normalizeSensorValue('temperature', sensorsData.temperature))
@@ -200,6 +208,7 @@ const Dashboard = () => {
       }
     }
     poll()
+    if (recordedView) return () => { cancelled = true }
     const id = setInterval(poll, 5_000)
     return () => {
       cancelled = true
@@ -235,8 +244,8 @@ const Dashboard = () => {
         // Always fetch fresh from API, don't use cached values
         const thresholdsData = await fetchThresholds()
         const [sensorsData, qualityData] = await Promise.all([
-          fetchLatestSensors(),
-          getWaterQualityStatus()
+          fetchDashboardSensors(recordedView),
+          recordedView ? Promise.resolve(null) : getWaterQualityStatus()
         ])
 
         console.log('[DASHBOARD] Sensor data received:', sensorsData)
@@ -258,6 +267,8 @@ const Dashboard = () => {
       }
     }
     loadData()
+
+    if (recordedView) return undefined
 
     // WebSocket is optional (live only when Django broadcasts). Polling above is source of truth for PHP uploads.
     let ws = null
@@ -320,6 +331,7 @@ const Dashboard = () => {
 
   // Check for active alerts and control buzzer automatically
   useEffect(() => {
+    if (recordedView) return undefined
     const checkAlerts = async () => {
       try {
         const alerts = await fetchActiveAlerts()
@@ -423,6 +435,7 @@ const Dashboard = () => {
   }, [])
 
   useEffect(() => {
+    if (recordedView) return undefined
     fetchCurrentWeather('Calapan').then(setWeatherSnap).catch(() => setWeatherSnap(null))
     fetchFeederState().then(setFeederSnap).catch(() => setFeederSnap(null))
     const pollFeeder = () => {
@@ -630,12 +643,15 @@ const Dashboard = () => {
     .map((row) => `${t(row.nameKey)}: ${t(row.labelKey)} - ${t(row.verdictKey)}`)
     .join(', ')
   const overallLevel = !sensorOnline ? 'offline' : (overallQuality.status || 'offline')
-  const overallTitle = !sensorOnline ? 'N/A OFFLINE' : overallQuality.title
-  const overallSummary = !sensorOnline
-    ? 'No live water-quality packet from WeMos. The gauges show the last recorded values where available.'
-    : overallQuality.tone === 'good'
-      ? overallQuality.summary
-      : [overallQuality.summary, overallPoorText].filter(Boolean).join(' ')
+  const recordedTimestamp = Object.values(lastRecorded).map(row => row?.timestamp).filter(Boolean).sort().at(-1)
+  const overallTitle = recordedView ? 'RECORDED READINGS' : !sensorOnline ? 'N/A OFFLINE' : overallQuality.title
+  const overallSummary = recordedView
+    ? `Saved sensor measurements${recordedTimestamp ? ` from ${new Date(recordedTimestamp).toLocaleString()}` : ''}. These are historical readings.`
+    : !sensorOnline
+      ? 'No live water-quality packet from WeMos. The gauges show the last recorded values where available.'
+      : overallQuality.tone === 'good'
+        ? overallQuality.summary
+        : [overallQuality.summary, overallPoorText].filter(Boolean).join(' ')
 
   const toneOf = (key, value) => {
     if (!sensorOnline || isSensorDisconnected(key, value)) return 'offline'
@@ -695,13 +711,13 @@ const Dashboard = () => {
           <p className="aq-sub">Live shrimp-pond telemetry, feeder IoT, weather and AI insights.</p>
         </div>
         <div className="flex items-center gap-3">
-          <span className={`aq-live ${sensorOnline ? '' : 'is-off'}`}>
+          <span className={`aq-live ${sensorOnline && !recordedView ? '' : 'is-off'}`}>
             <i />
-            {sensorOnline ? 'Sensors live' : 'Sensors offline'}
+            {recordedView ? 'Recorded data' : sensorOnline ? 'Sensors live' : 'Sensors offline'}
           </span>
-          <button className="btn-modern" onClick={handleRefresh} disabled={refreshing}>
+          {!recordedView && <button className="btn-modern" onClick={handleRefresh} disabled={refreshing}>
             {refreshing ? 'Syncing...' : 'Sync pond'}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -714,7 +730,7 @@ const Dashboard = () => {
             <h2 className="text-2xl md:text-3xl font-bold text-white mt-1" style={{ fontFamily: 'Orbitron, sans-serif' }}>
               Shrimply Smart - Pond 01
             </h2>
-            <span className={`verdict ${overallLevel}`}>
+            <span className={`verdict ${recordedView ? 'offline' : overallLevel}`}>
               {overallTitle}
             </span>
             <p className="mt-2 text-slate-200 text-sm max-w-xl">
@@ -723,7 +739,12 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <div className="card ai-panel">
+        {recordedView ? <div className="card ai-panel">
+          <div className="ai-kicker">Sensor record</div>
+          <h3 className="text-xl font-bold mt-1 mb-2" style={{ fontFamily: 'Orbitron, sans-serif' }}>Saved water quality</h3>
+          <p className="text-cyan-100/80">Values below come from recorded sensor history. Colors use your saved normal ranges.</p>
+          <p className="text-cyan-100/60 mt-3">No new sensor records are created by this view.</p>
+        </div> : <div className="card ai-panel">
           <div className="ai-kicker">AI / Data analytics</div>
           <h3 className="text-xl font-bold mt-1 mb-2" style={{ fontFamily: 'Orbitron, sans-serif' }}>Neural pond advisor</h3>
           <ul className="ai-list">
@@ -735,22 +756,26 @@ const Dashboard = () => {
             <Link to="/analytics" className="btn-modern">Open analytics</Link>
             <Link to="/water-quality" className="btn-secondary">Water lab</Link>
           </div>
-        </div>
+        </div>}
       </div>
 
       <h2 className="aq-title text-lg mb-3">Water quality monitoring</h2>
       <div className="gauge-grid mb-4">
         {gauges.map((g) => {
-          const level = toneOf(g.key, g.value)
           const saved = lastRecorded[g.key]
-          const displayValue = level === 'offline' ? saved?.value ?? null : g.value
-          const reading = classifySensor(g.key, g.value, thresholds)
+          const reading = classifySensor(g.key, recordedView ? saved?.value : g.value, thresholds)
+          const level = recordedView
+            ? reading.tone === 'good' ? 'normal' : reading.tone === 'bad' ? 'critical' : 'offline'
+            : toneOf(g.key, g.value)
+          const displayValue = recordedView ? saved?.value ?? null : level === 'offline' ? saved?.value ?? null : g.value
           return (
             <div key={g.key} className="card gauge-card">
               <GaugeRing value={displayValue} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={level} />
               <h3>{g.title}</h3>
               <span className={`tone-chip ${level}`}>
-                {level === 'offline'
+                {recordedView
+                  ? saved ? `Recorded ${new Date(saved.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${t(reading.verdictKey)}` : 'No recorded value'
+                  : level === 'offline'
                   ? saved ? `Last recorded ${new Date(saved.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Sensor disconnected'
                   : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
               </span>
@@ -780,7 +805,7 @@ const Dashboard = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {!recordedView && <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="card">
           <div className="pond-kicker">Weather conditions</div>
           <div className="text-3xl font-bold mt-2" style={{ fontFamily: 'Orbitron, sans-serif' }}>
@@ -824,7 +849,7 @@ const Dashboard = () => {
           </ul>
           <Link to="/alerts" className="btn-secondary mt-4 inline-flex">Open alert center</Link>
         </div>
-      </div>
+      </div>}
     </div>
   )
 }
