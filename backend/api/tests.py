@@ -309,6 +309,14 @@ class WaterQualityLiveImportTests(APITestCase):
         SensorReading.objects.filter(pk=preserved.pk).update(
             timestamp=datetime(2026, 10, 1, 0, 8, tzinfo=manila),
         )
+        corrected = SensorReading.objects.create(temperature=29.1, ph=8.3, source_file='water quality.xlsx')
+        SensorReading.objects.filter(pk=corrected.pk).update(
+            timestamp=datetime(2026, 10, 7, 1, 4, tzinfo=manila),
+        )
+        genuine = SensorReading.objects.create(temperature=29.0, ph=8.31)
+        SensorReading.objects.filter(pk=genuine.pk).update(
+            timestamp=datetime(2026, 10, 7, 0, 56, tzinfo=manila),
+        )
 
         with patch('api.management.commands.import_water_quality_live.timezone.now',
                    return_value=datetime(2026, 12, 1, tzinfo=manila)):
@@ -324,6 +332,10 @@ class WaterQualityLiveImportTests(APITestCase):
         self.assertEqual(existing.source_file, 'water quality.xlsx')
         preserved.refresh_from_db()
         self.assertEqual((preserved.temperature, preserved.ph), (29.5, 8.1))
+        corrected.refresh_from_db()
+        self.assertEqual((corrected.temperature, corrected.ph), (29.1, 8.41))
+        genuine.refresh_from_db()
+        self.assertEqual(genuine.ph, 8.31)
         latest = SensorReading.objects.order_by('-timestamp').first()
         self.assertEqual((latest.temperature, latest.ph), (26.7, 7.6))
 

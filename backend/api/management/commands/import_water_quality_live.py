@@ -13,6 +13,7 @@ from api.models import SensorReading, SimulatedSensorReading
 
 
 DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'water_quality_temperature_ph_20261001_20261130.csv'
+CORRECTIONS_FILE = DATA_FILE.with_name('water_quality_ph_corrections.csv')
 SOURCE_FILE = 'water quality.xlsx'
 OLD_WORKBOOK_SOURCES = ['data.xlsx', 'dataofsensor.xlsx', SOURCE_FILE]
 MANILA = ZoneInfo('Asia/Manila')
@@ -36,11 +37,31 @@ def read_source_rows():
     return rows
 
 
+def read_ph_corrections(rows):
+    current_ph = {timestamp: ph for timestamp, _, ph in rows}
+    corrections = {}
+    with CORRECTIONS_FILE.open(newline='', encoding='utf-8') as handle:
+        for line_number, row in enumerate(csv.DictReader(handle), start=2):
+            try:
+                timestamp = datetime.strptime(row['timestamp_pht'], '%Y-%m-%d %H:%M:%S').replace(tzinfo=MANILA)
+                previous_ph = float(row['previous_ph'])
+                corrected_ph = float(row['corrected_ph'])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise CommandError(f'Invalid correction row {line_number}: {exc}') from exc
+            if timestamp in corrections or current_ph.get(timestamp) != corrected_ph:
+                raise CommandError(f'Correction row {line_number} does not match the source; import stopped.')
+            corrections[timestamp] = previous_ph
+    if len(corrections) != 35:
+        raise CommandError('Correction row count changed; import stopped.')
+    return corrections
+
+
 class Command(BaseCommand):
     help = 'Move verified water quality.xlsx readings into live sensor history; no historical alerts are generated.'
 
     def handle(self, *args, **options):
         rows = read_source_rows()
+        previous_ph_by_time = read_ph_corrections(rows)
         now = timezone.now()
         due_rows = [row for row in rows if row[0] <= now]
         future_count = len(rows) - len(due_rows)
@@ -53,6 +74,7 @@ class Command(BaseCommand):
 
             to_create = []
             to_update = []
+            corrected = 0
             for timestamp, temperature, ph in due_rows:
                 reading = existing.get(timestamp)
                 if reading is None:
@@ -63,6 +85,10 @@ class Command(BaseCommand):
                     # Preserve existing device values; fill only missing fields.
                     new_temperature = temperature if reading.temperature is None else reading.temperature
                     new_ph = ph if reading.ph is None else reading.ph
+                    if (reading.source_file == SOURCE_FILE and timestamp in previous_ph_by_time
+                            and reading.ph == previous_ph_by_time[timestamp]):
+                        new_ph = ph
+                        corrected += 1
                     if new_temperature != reading.temperature or new_ph != reading.ph:
                         reading.temperature = new_temperature
                         reading.ph = new_ph
@@ -75,6 +101,7 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS(
             f'Live sensor history: {len(to_create)} added, {len(to_update)} updated; '
+            f'{corrected} earlier pH values corrected; '
             f'{removed} separate workbook rows removed. '
             f'{future_count} future-dated rows skipped (rerun this command later). '
             'Historical alerts were not generated.'
