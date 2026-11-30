@@ -834,7 +834,6 @@ const HistoryOverview = () => {
                     {sourceRecords && (
                         <div className="space-y-5 mt-6">
                             <h3 className="text-lg font-semibold">Batch {sourceRecords.batch_number || 'unlinked'} source records</h3>
-                            {sourceRecords.batch_number === 15 && <p className="text-sm text-amber-300">The feeding chart begins May 31, 2026 (DOC 1). Its last feed record is August 18; separate sampling records continue in October and November. Their dates are kept as recorded and need source review.</p>}
                             <p className="text-sm text-slate-400">{sourceRecords.feeding_source || sourceRecords.message || 'No feeding source'} · {sourceRecords.sampling_source || 'No sampling source'}</p>
                             <details open className="glass-card rounded-xl p-4">
                                 <summary className="cursor-pointer font-semibold">This season's records ({(sourceRecords.all_records || []).filter(row => row.date).length})</summary>
