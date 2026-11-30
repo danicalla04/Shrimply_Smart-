@@ -69,6 +69,8 @@ class Command(BaseCommand):
             if options['dry_run']:
                 continue
             with transaction.atomic():
+                weights = [(int(row['doc']), float(row['abw_g'])) for row in batch['sampling_rows']
+                           if row.get('abw_g') and 0 < float(row['abw_g']) <= 50 and row.get('doc')]
                 if season is not None and batch.get('start_date') and season.start_date != start:
                     season.start_date = start
                     season.save(update_fields=['start_date'])
@@ -81,8 +83,6 @@ class Command(BaseCommand):
                     current = number == 16 and not Season.objects.filter(is_active=True).exists()
                     stocks = [int(float(row['stocked_pcs'])) for row in batch['sampling_rows']
                               if row.get('stocked_pcs') and 0 < float(row['stocked_pcs']) <= 1000000]
-                    weights = [(int(row['doc']), float(row['abw_g'])) for row in batch['sampling_rows']
-                               if row.get('abw_g') and 0 < float(row['abw_g']) <= 50 and row.get('doc')]
                     season = Season.objects.create(
                         name=f'Batch {number}', start_date=start,
                         end_date=None if current else date.fromisoformat(batch['end_date']) if batch.get('end_date') else end,
@@ -108,4 +108,9 @@ class Command(BaseCommand):
                         'cost_source': batch.get('cost_source', '')[:320],
                     },
                 )
+                if number in (15, 16) and weights:
+                    latest_weight = max(weights)[1]
+                    if season.average_shrimp_weight_grams != latest_weight:
+                        season.average_shrimp_weight_grams = latest_weight
+                        season.save(update_fields=['average_shrimp_weight_grams'])
                 season.recompute_totals()

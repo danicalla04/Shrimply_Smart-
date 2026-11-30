@@ -66,12 +66,16 @@ export default function HistoricalAnalytics({ seasonId, seasons }) {
       const adg = numberOrNull(row.adg_g_day)
       return {
         date: row.sample_date,
+        doc: numberOrNull(row.doc),
+        dateStatus: row.date_status,
         abw: abw !== null && abw > 0 && abw <= 50 ? abw : null,
         adg: adg !== null && adg >= 0 && adg <= 2 ? adg : null,
       }
     })
-    .filter(row => row.date && (row.abw !== null || row.adg !== null))
-    .sort((a, b) => a.date.localeCompare(b.date)), [source])
+    .filter(row => (row.doc !== null || row.date) && (row.abw !== null || row.adg !== null))
+    .sort((a, b) => source?.batch_number === 15 || source?.batch_number === 16
+      ? (a.doc ?? Infinity) - (b.doc ?? Infinity) : (a.date || '').localeCompare(b.date || '')), [source])
+  const growthByDoc = source?.batch_number === 15 || source?.batch_number === 16
 
   const waterMetric = WATER_METRICS.find(metric => metric.id === waterMetricId) || WATER_METRICS[0]
   const water = useMemo(() => (source?.water_days || [])
@@ -132,17 +136,20 @@ export default function HistoricalAnalytics({ seasonId, seasons }) {
           </ResponsiveContainer> : <p className="text-sm text-slate-400 py-10 text-center">No readings for this parameter. Select another parameter above.</p>}
         </ChartCard>
 
-        <ChartCard title="Shrimp growth" description="Average body weight (ABW) and average daily gain (ADG) from sampling dates" empty={loading ? 'Loading sampling records…' : growth.length ? '' : 'No dated shrimp sampling records for this batch.'}>
+        <ChartCard title="Shrimp growth" description={growthByDoc ? 'Average body weight (ABW) and average daily gain (ADG) from SAMPLINGS.xlsx, ordered by DOC' : 'Average body weight (ABW) and average daily gain (ADG) from sampling dates'} empty={loading ? 'Loading sampling records…' : growth.length ? '' : 'No dated shrimp sampling records for this batch.'}>
           <ResponsiveContainer width="100%" height={280}>
             <LineChart data={growth} margin={{ top: 12, right: 20, bottom: 8, left: 0 }}>
-              <CartesianGrid {...chartGrid} /><XAxis dataKey="date" tickFormatter={dateLabel} minTickGap={28} tick={chartAxis} />
+              <CartesianGrid {...chartGrid} /><XAxis dataKey={growthByDoc ? 'doc' : 'date'} tickFormatter={growthByDoc ? value => `DOC ${value}` : dateLabel} minTickGap={28} tick={chartAxis} />
               <YAxis yAxisId="abw" tick={chartAxis} unit=" g" width={52} /><YAxis yAxisId="adg" orientation="right" tick={chartAxis} unit=" g/day" width={66} />
-              <Tooltip contentStyle={tooltipStyle} /><Legend />
+              <Tooltip contentStyle={tooltipStyle} labelFormatter={growthByDoc ? (_, payload) => {
+                const row = payload?.[0]?.payload
+                return row ? `DOC ${row.doc} · ${row.date || 'Date unavailable'}${row.dateStatus === 'source_date_conflicts_with_doc' ? ' (date conflicts with DOC)' : ''}` : ''
+              } : undefined} /><Legend />
               <Line yAxisId="abw" type="linear" dataKey="abw" name="ABW (g)" stroke="#a78bfa" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} />
               <Line yAxisId="adg" type="linear" dataKey="adg" name="ADG (g/day)" stroke="#fb7185" strokeWidth={2} dot={{ r: 3 }} connectNulls={false} />
             </LineChart>
           </ResponsiveContainer>
-          <p className="text-xs text-slate-400 mt-2">Flagged values above 50 g ABW or 2 g/day ADG are excluded from the graph; source rows remain in Ponds.</p>
+          <p className="text-xs text-slate-400 mt-2">Flagged values above 50 g ABW or 2 g/day ADG are excluded from the graph; source rows remain in Ponds.{growthByDoc ? ' A missing or conflicting source date is flagged in Ponds; DOC sets the graph order.' : ''}</p>
         </ChartCard>
 
         <ChartCard title="Total harvest by batch" description="Historical source totals or recorded harvests (kg); gaps mean no verified total" empty={hasHarvest ? '' : 'No verified harvest totals yet.'}>

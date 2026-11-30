@@ -1365,7 +1365,7 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(Season.objects.get(name='Batch 8').total_harvest_kg, 4890)
         self.assertEqual(Season.objects.get(name='Batch 1').total_harvest_kg, 0)
         self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1149)
-        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 130)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 127)
         self.assertEqual(sum(len(d.water_days) for d in SeasonDataset.objects.all()), 1077)
 
     def test_existing_eleven_seasons_keep_their_harvests_and_only_missing_batches_are_added(self):
@@ -1392,7 +1392,7 @@ class SeasonDatasetImportTests(APITestCase):
         call_command('import_season_dataset', verbosity=0)
         self.assertEqual(SeasonDataset.objects.count(), 16)
         self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 1149)
-        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 130)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 127)
         count = Season.objects.count()
         call_command('import_season_dataset', verbosity=0)
         self.assertEqual(Season.objects.count(), count)
@@ -1400,7 +1400,13 @@ class SeasonDatasetImportTests(APITestCase):
         batch_15 = SeasonDataset.objects.get(batch_number=15)
         self.assertEqual(str(batch_15.season.start_date), '2026-05-30')
         self.assertEqual(str(batch_15.season.end_date), '2026-08-21')
-        self.assertEqual(len(batch_15.sampling_rows), 9)
+        self.assertEqual(len(batch_15.sampling_rows), 6)
+        self.assertEqual(batch_15.sampling_source, 'SAMPLINGS.xlsx, BATCH 15 sheet')
+        self.assertEqual([(row['doc'], row['abw_g']) for row in batch_15.sampling_rows],
+                         [('30', 4.58), ('37', 7.25), ('44', 11.3), ('51', 15.55),
+                          ('65', 23.15), ('70', 27.26)])
+        self.assertEqual(batch_15.sampling_rows[2]['date_status'], 'estimated_from_doc_missing_source_date')
+        self.assertEqual(batch_15.season.average_shrimp_weight_grams, 27.26)
         self.assertEqual(batch_15.feeding_days[0]['date'], '2026-05-31')
         self.assertEqual(len(batch_15.water_days), 82)
         self.assertEqual(batch_15.season.total_harvest_kg, 5581)
@@ -1408,6 +1414,11 @@ class SeasonDatasetImportTests(APITestCase):
         batch_16 = SeasonDataset.objects.get(batch_number=16)
         self.assertEqual(str(batch_16.season.start_date), '2026-09-18')
         self.assertEqual(len(batch_16.sampling_rows), 7)
+        self.assertEqual(batch_16.sampling_source, 'SAMPLINGS.xlsx, BATCH 16 sheet')
+        self.assertEqual(batch_16.sampling_rows[5]['sample_date'], '2026-11-12')
+        self.assertEqual(batch_16.sampling_rows[5]['date_status'], 'source_date_conflicts_with_doc')
+        self.assertEqual(batch_16.sampling_rows[3]['adg_g_day'], 17)
+        self.assertIn('adg_outlier_over_2g_day', batch_16.sampling_rows[3]['quality_flags'])
         self.assertEqual(len(batch_16.feeding_days), 69)
         self.assertEqual(batch_16.feeding_days[0]['date'], '2026-09-18')
         self.assertEqual(batch_16.feeding_days[-1]['date'], '2026-11-25')
@@ -1420,6 +1431,22 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(response.data['batch_number'], 15)
         self.assertEqual(len(response.data['water_days']), 82)
         self.assertEqual(len(response.data['archived_records']), 0)
+
+    def test_reimport_updates_existing_batch15_and_16_growth_summary(self):
+        from django.core.management import call_command
+        from .models import Season, SeasonDataset
+
+        batch_15 = Season.objects.create(name='Batch 15', start_date='2026-05-30',
+                                         end_date='2026-08-21', average_shrimp_weight_grams=30)
+        SeasonDataset.objects.create(season=batch_15, batch_number=15)
+        batch_16 = Season.objects.create(name='Batch 16', start_date='2026-09-18',
+                                         is_active=True, average_shrimp_weight_grams=10)
+        SeasonDataset.objects.create(season=batch_16, batch_number=16)
+        call_command('import_season_dataset', verbosity=0)
+        batch_15.refresh_from_db()
+        batch_16.refresh_from_db()
+        self.assertEqual(batch_15.average_shrimp_weight_grams, 27.26)
+        self.assertEqual(batch_16.average_shrimp_weight_grams, 18.98)
 
     def test_split_preserves_active_season_and_is_idempotent(self):
         from django.core.management import call_command

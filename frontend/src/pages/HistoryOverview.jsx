@@ -834,8 +834,8 @@ const HistoryOverview = () => {
                     {sourceRecords && (
                         <div className="space-y-5 mt-6">
                             <h3 className="text-lg font-semibold">Batch {sourceRecords.batch_number || 'unlinked'} source records</h3>
-                            {sourceRecords.batch_number === 15 && <p className="text-sm text-slate-300">Completed Batch 15: stocked May 30, 2026, first feed May 31, and close harvest August 21. Total harvest: 5,581 kg from the production workbook.</p>}
-                            {sourceRecords.batch_number === 16 && <p className="text-sm text-slate-300">Batch 16's feeding chart starts September 18, 2026 (DOC 1), matching the October 17 sample at DOC 30. Blank feed-time rows with formula zeros are excluded. The sampling source sheet is still labeled BATCH15.</p>}
+                            {sourceRecords.batch_number === 15 && <p className="text-sm text-slate-300">Completed Batch 15: stocked May 30, 2026, first feed May 31, and close harvest August 21. Total harvest: 5,581 kg from the production workbook. The six shrimp samples below come from the BATCH 15 sheet in SAMPLINGS.xlsx; DOC 44 has no source date, so its date is estimated from DOC.</p>}
+                            {sourceRecords.batch_number === 16 && <p className="text-sm text-slate-300">Batch 16's feeding chart starts September 18, 2026 (DOC 1). The seven shrimp samples below come from the BATCH 16 sheet in SAMPLINGS.xlsx. The workbook's DOC 61 date conflicts with the feeding calendar, and its DOC 47 ADG of 17 g/day is flagged as an outlier.</p>}
                             <p className="text-sm text-slate-400">{sourceRecords.feeding_source || sourceRecords.message || 'No feeding source'} · {sourceRecords.sampling_source || 'No sampling source'}</p>
                             <details open className="glass-card rounded-xl p-4">
                                 <summary className="cursor-pointer font-semibold">This season's records ({(sourceRecords.all_records || []).filter(row => row.date).length})</summary>
