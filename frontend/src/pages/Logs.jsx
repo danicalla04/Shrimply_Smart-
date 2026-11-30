@@ -133,10 +133,10 @@ export default function Logs() {
       </section>
       <section className="card p-5">
         <h2 className="text-xl font-semibold mb-2">Activity history</h2>
-        <p className="text-xs text-slate-400 mb-4">Changes are recorded when they occur. Times are shown in Philippine time.</p>
+        <p className="text-xs text-slate-400 mb-4">Website changes are recorded when they occur. Historical feeding entries use documented workbook feeding times and are not login or edit events. Times are shown in Philippine time.</p>
         <form className="flex flex-wrap gap-3 mb-5" onSubmit={event => { event.preventDefault(); setSearch(query.trim()); setPage(1) }}>
           <select aria-label="Filter by action" className="input-modern" style={{ width: 'auto' }} value={action} onChange={event => { setAction(event.target.value); setPage(1) }}>
-            <option value="">All actions</option><option value="create">Create</option><option value="update">Update</option><option value="delete">Delete</option><option value="visit">Visit</option><option value="read">Read</option>
+            <option value="">All actions</option><option value="create">Create</option><option value="update">Update</option><option value="delete">Delete</option><option value="visit">Visit</option><option value="read">Read</option><option value="historical">Historical feeding</option>
           </select>
           <select aria-label="Filter by user" className="input-modern" style={{ width: 'auto' }} value={username} onChange={event => { setUsername(event.target.value); setPage(1) }}>
             <option value="">All users</option>
@@ -154,7 +154,7 @@ export default function Logs() {
                   <td className="p-3 whitespace-nowrap">{timeText(log.occurred_at)}</td>
                   <td className="p-3 font-medium">{log.username}</td>
                   <td className="p-3">{privilegeText(log.privileges)}</td>
-                  <td className="p-3"><span className={`rounded-lg px-2 py-1 text-xs font-semibold ${log.action === 'create' ? 'bg-emerald-500/20 text-emerald-400' : log.action === 'delete' ? 'bg-red-500/20 text-red-400' : 'bg-blue-500/20 text-blue-400'}`}>{fieldText(log.action)}</span></td>
+                  <td className="p-3"><span className={`rounded-lg px-2 py-1 text-xs font-semibold ${log.action === 'historical' ? 'bg-amber-500/20 text-amber-300' : log.action === 'create' ? 'bg-emerald-500/20 text-emerald-400' : log.action === 'delete' ? 'bg-red-500/20 text-red-400' : 'bg-blue-500/20 text-blue-400'}`}>{log.action === 'historical' ? 'Historical feed' : fieldText(log.action)}</span></td>
                   <td className="p-3">{log.record_label}<span className="block text-xs text-slate-400">{fieldText(log.resource)} | #{log.record_id}</span></td>
                   <td className="p-3 min-w-64">
                     <details><summary className="cursor-pointer">{log.changes.length} field{log.changes.length === 1 ? '' : 's'} | View details</summary>

@@ -252,6 +252,42 @@ class TemporaryRayActivityTests(APITestCase):
         self.assertEqual(list(ActivityLog.objects.values_list('pk', flat=True)), [real.pk])
 
 
+class HistoricalBatchFeedingActivityTests(APITestCase):
+    def test_batch16_latter_half_uses_source_dates_and_feeding_slots(self):
+        from io import StringIO
+        from zoneinfo import ZoneInfo
+        from django.core.management import call_command
+        from .models import ActivityLog
+
+        mark = User.objects.create_user('mark.royan')
+        admin = User.objects.create_user('audit_admin', is_staff=True)
+        real = ActivityLog.objects.create(
+            actor=mark, username=mark.username, action='visit', resource='page',
+            record_id='/feeding', record_label='Opened Feeding',
+        )
+        call_command('import_mark_batch16_feeding_activity', stdout=StringIO())
+        imported = ActivityLog.objects.filter(action='historical', username='mark.royan')
+        self.assertEqual(imported.count(), 35)
+        self.assertEqual(imported.order_by('occurred_at').first().record_id, 'batch16:2026-10-22')
+        self.assertEqual(imported.order_by('-occurred_at').first().record_id, 'batch16:2026-11-25')
+        self.assertGreater(len({log.occurred_at.astimezone(ZoneInfo('Asia/Manila')).time()
+                                for log in imported}), 1)
+        self.assertTrue(all(log.test_batch and log.privileges == {'create': False, 'update': False, 'delete': False}
+                            for log in imported))
+        self.assertTrue(all(any(change['field'] == 'attribution' and 'not a website login' in change['after']
+                                for change in log.changes) for log in imported))
+
+        self.client.force_authenticate(admin)
+        response = self.client.get('/api/activity-logs/?action=historical&username=mark.royan')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 35)
+        self.assertTrue(all(log['action'] == 'historical' for log in response.data['results']))
+        call_command('import_mark_batch16_feeding_activity', stdout=StringIO())
+        self.assertEqual(ActivityLog.objects.count(), 36)
+        call_command('import_mark_batch16_feeding_activity', delete=True, stdout=StringIO())
+        self.assertEqual(list(ActivityLog.objects.values_list('pk', flat=True)), [real.pk])
+
+
 class HardwareCommandTests(APITestCase):
     def test_only_admin123_can_queue_output_commands_and_device_can_poll(self):
         from .models import ActivityLog, HardwareCommand

@@ -1083,7 +1083,7 @@ class ActivityLog(models.Model):
     privileges = models.JSONField(default=dict)
     action = models.CharField(max_length=10, choices=[
         ('create', 'Create'), ('update', 'Update'), ('delete', 'Delete'),
-        ('visit', 'Visit'), ('read', 'Read'),
+        ('visit', 'Visit'), ('read', 'Read'), ('historical', 'Historical feeding record'),
     ])
     resource = models.CharField(max_length=100)
     record_id = models.CharField(max_length=100, blank=True)
