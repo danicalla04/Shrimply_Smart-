@@ -342,15 +342,17 @@ class WaterQualityLiveImportTests(APITestCase):
         existing.refresh_from_db()
         self.assertEqual((existing.temperature, existing.ph, existing.turbidity, existing.tds),
                          (28.2, 8.35, 5.0, 250))
-        self.assertEqual(existing.source_file, 'water quality.xlsx')
+        self.assertEqual(existing.source_file, 'water_quality_all.xlsx')
         preserved.refresh_from_db()
         self.assertEqual((preserved.temperature, preserved.ph), (29.5, 8.1))
         corrected.refresh_from_db()
-        self.assertEqual((corrected.temperature, corrected.ph), (29.1, 8.41))
+        self.assertEqual((corrected.temperature, corrected.ph, corrected.turbidity, corrected.tds),
+                         (29.1, 8.41, 29.2, 20049))
         genuine.refresh_from_db()
         self.assertEqual(genuine.ph, 8.31)
         latest = SensorReading.objects.order_by('-timestamp').first()
-        self.assertEqual((latest.temperature, latest.ph), (26.7, 7.6))
+        self.assertEqual((latest.temperature, latest.ph, latest.turbidity, latest.tds),
+                         (26.7, 7.6, 22.8, 17032))
 
     def test_future_dated_rows_wait_until_their_timestamp(self):
         from io import StringIO

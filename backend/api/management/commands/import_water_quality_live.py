@@ -12,10 +12,11 @@ from django.utils import timezone
 from api.models import SensorReading, SimulatedSensorReading
 
 
-DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'water_quality_temperature_ph_20261001_20261130.csv'
+DATA_FILE = Path(__file__).resolve().parents[2] / 'data' / 'water_quality_all_20261001_20261130.csv'
 CORRECTIONS_FILE = DATA_FILE.with_name('water_quality_ph_corrections.csv')
-SOURCE_FILE = 'water quality.xlsx'
-OLD_WORKBOOK_SOURCES = ['data.xlsx', 'dataofsensor.xlsx', SOURCE_FILE]
+OLD_SOURCE_FILE = 'water quality.xlsx'
+SOURCE_FILE = 'water_quality_all.xlsx'
+OLD_WORKBOOK_SOURCES = ['data.xlsx', 'dataofsensor.xlsx', OLD_SOURCE_FILE, SOURCE_FILE]
 MANILA = ZoneInfo('Asia/Manila')
 
 
@@ -27,18 +28,20 @@ def read_source_rows():
                 timestamp = datetime.strptime(row['timestamp_pht'], '%Y-%m-%d %H:%M:%S').replace(tzinfo=MANILA)
                 temperature = float(row['temperature_c'])
                 ph = float(row['ph'])
+                turbidity = float(row['turbidity_ntu'])
+                tds = int(row['tds_ppm'])
             except (KeyError, TypeError, ValueError) as exc:
                 raise CommandError(f'Invalid source row {line_number}: {exc}') from exc
-            if not (0 <= temperature <= 45 and 0 <= ph <= 14):
+            if not (0 <= temperature <= 45 and 0 <= ph <= 14 and 0 <= turbidity <= 1000 and 0 <= tds <= 100000):
                 raise CommandError(f'Out-of-range source row {line_number}')
-            rows.append((timestamp, temperature, ph))
+            rows.append((timestamp, temperature, ph, turbidity, tds))
     if len(rows) != 4887 or len({row[0] for row in rows}) != len(rows):
         raise CommandError('Source row count or timestamps changed; import stopped.')
     return rows
 
 
 def read_ph_corrections(rows):
-    current_ph = {timestamp: ph for timestamp, _, ph in rows}
+    current_ph = {timestamp: ph for timestamp, _, ph, _, _ in rows}
     corrections = {}
     with CORRECTIONS_FILE.open(newline='', encoding='utf-8') as handle:
         for line_number, row in enumerate(csv.DictReader(handle), start=2):
@@ -57,7 +60,7 @@ def read_ph_corrections(rows):
 
 
 class Command(BaseCommand):
-    help = 'Move verified water quality.xlsx readings into live sensor history; no historical alerts are generated.'
+    help = 'Import all four water_quality_all.xlsx measurements into sensor history; no historical alerts are generated.'
 
     def handle(self, *args, **options):
         rows = read_source_rows()
@@ -75,28 +78,34 @@ class Command(BaseCommand):
             to_create = []
             to_update = []
             corrected = 0
-            for timestamp, temperature, ph in due_rows:
+            for timestamp, temperature, ph, turbidity, tds in due_rows:
                 reading = existing.get(timestamp)
                 if reading is None:
                     to_create.append(SensorReading(
-                        timestamp=timestamp, temperature=temperature, ph=ph, source_file=SOURCE_FILE,
+                        timestamp=timestamp, temperature=temperature, ph=ph,
+                        turbidity=turbidity, tds=tds, source_file=SOURCE_FILE,
                     ))
                 else:
                     # Preserve existing device values; fill only missing fields.
                     new_temperature = temperature if reading.temperature is None else reading.temperature
                     new_ph = ph if reading.ph is None else reading.ph
-                    if (reading.source_file == SOURCE_FILE and timestamp in previous_ph_by_time
+                    new_turbidity = turbidity if reading.turbidity is None else reading.turbidity
+                    new_tds = tds if reading.tds is None else reading.tds
+                    if (reading.source_file == OLD_SOURCE_FILE and timestamp in previous_ph_by_time
                             and reading.ph == previous_ph_by_time[timestamp]):
                         new_ph = ph
                         corrected += 1
-                    if new_temperature != reading.temperature or new_ph != reading.ph:
+                    if (new_temperature != reading.temperature or new_ph != reading.ph
+                            or new_turbidity != reading.turbidity or new_tds != reading.tds):
                         reading.temperature = new_temperature
                         reading.ph = new_ph
+                        reading.turbidity = new_turbidity
+                        reading.tds = new_tds
                         reading.source_file = SOURCE_FILE
                         to_update.append(reading)
 
             SensorReading.objects.bulk_create(to_create, batch_size=500)
-            SensorReading.objects.bulk_update(to_update, ['temperature', 'ph', 'source_file'], batch_size=500)
+            SensorReading.objects.bulk_update(to_update, ['temperature', 'ph', 'turbidity', 'tds', 'source_file'], batch_size=500)
             removed, _ = SimulatedSensorReading.objects.filter(source_file__in=OLD_WORKBOOK_SOURCES).delete()
 
         self.stdout.write(self.style.SUCCESS(
