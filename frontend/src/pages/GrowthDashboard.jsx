@@ -5,6 +5,7 @@ import authService from '../services/auth';
 import { EFFECTIVE_API_BASE } from '../services/apiConfig';
 import ShrimpQuantityForm from './ShrimpQuantityForm';
 import GrowthAnalytics from './GrowthAnalytics';
+import HistoricalAnalytics from './HistoricalAnalytics';
 import PageLoader from '../components/PageLoader';
 
 export default function GrowthDashboard() {
@@ -120,6 +121,8 @@ export default function GrowthDashboard() {
               </div>
             </div>
           </div>
+
+          <HistoricalAnalytics seasonId={selectedSeasonId} seasons={seasons} />
 
           {/* Two Column Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

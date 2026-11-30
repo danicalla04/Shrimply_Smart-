@@ -160,6 +160,7 @@ class HarvestEntrySerializer(serializers.ModelSerializer):
 class SeasonSerializer(serializers.ModelSerializer):
     days_active = serializers.SerializerMethodField()
     harvest_total_source = serializers.SerializerMethodField()
+    financial_summary = serializers.SerializerMethodField()
 
     def validate_name(self, value):
         name = value.strip()
@@ -174,7 +175,7 @@ class SeasonSerializer(serializers.ModelSerializer):
         model = Season
         fields = [
             'id', 'name', 'start_date', 'end_date', 'is_active',
-            'total_harvest_kg', 'harvest_count', 'entry_count', 'harvest_total_source',
+            'total_harvest_kg', 'harvest_count', 'entry_count', 'harvest_total_source', 'financial_summary',
             'stocking_density', 'initial_shrimp_quantity',
             'current_shrimp_quantity', 'average_shrimp_weight_grams',
             'notes', 'user', 'days_active', 'created_at', 'updated_at',
@@ -196,6 +197,12 @@ class SeasonSerializer(serializers.ModelSerializer):
         if obj.total_harvest_kg > 0:
             return 'source_summary'
         return 'none'
+
+    def get_financial_summary(self, obj):
+        from api.source_financial import source_financial_summary
+
+        dataset = getattr(obj, 'source_dataset', None)
+        return source_financial_summary(dataset.cost_rows if dataset else None)
 
 
 class SeasonHistorySerializer(serializers.ModelSerializer):

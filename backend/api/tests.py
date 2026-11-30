@@ -1419,6 +1419,25 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(season.total_harvest_kg, 5480)
         self.assertEqual(HarvestEntry.objects.filter(season=season).count(), 0)
 
+    def test_analytics_exposes_source_sales_cost_and_profit_without_inventing_missing_values(self):
+        from django.core.management import call_command
+        from .models import SeasonDataset
+
+        call_command('import_season_dataset', verbosity=0)
+        self.client.force_authenticate(User.objects.create_user('analytics_reader'))
+        batch_15 = SeasonDataset.objects.get(batch_number=15)
+        response = self.client.get(f'/api/seasons/{batch_15.season_id}/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['financial_summary'], {
+            'sales_php': 1677900.0, 'cost_php': 1259737.49, 'profit_php': 418162.51,
+        })
+        batch_16 = SeasonDataset.objects.get(batch_number=16)
+        response = self.client.get(f'/api/seasons/{batch_16.season_id}/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['financial_summary'], {
+            'sales_php': None, 'cost_php': None, 'profit_php': None,
+        })
+
     def test_import_reuses_matching_existing_season(self):
         from django.core.management import call_command
         from .models import Season, SeasonDataset

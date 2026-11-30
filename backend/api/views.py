@@ -2854,7 +2854,7 @@ class SeasonViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, AccountPrivileges]
 
     def get_queryset(self):
-        return Season.objects.all()
+        return Season.objects.select_related('source_dataset').all()
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)

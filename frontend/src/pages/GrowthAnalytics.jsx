@@ -116,7 +116,7 @@ export default function GrowthAnalytics({ seasonId }) {
   if (!growthMetrics.length) {
     return (
       <div className="p-6 bg-slate-50 border border-slate-200 rounded-lg text-slate-500">
-        No growth metrics yet for this season. Save data on the left to see analytics.
+        No manually entered daily growth metrics yet. The imported historical graphs are shown above.
       </div>
     );
   }
