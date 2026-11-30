@@ -59,7 +59,7 @@ async function fetchDashboardSensors(recordedView) {
 
 const Dashboard = () => {
   const { t } = useLanguage()
-  const recordedView = new URLSearchParams(window.location.search).get('recorded_view') === '1'
+  const recordedView = new URLSearchParams(window.location.search).get('normal_view') !== '1'
   // Core metric states (read from sensors)
   const [temperature, setTemperature] = useState(null)
   const [phLevel, setPhLevel] = useState(null)
@@ -743,7 +743,6 @@ const Dashboard = () => {
           <div className="ai-kicker">Sensor record</div>
           <h3 className="text-xl font-bold mt-1 mb-2" style={{ fontFamily: 'Orbitron, sans-serif' }}>Saved water quality</h3>
           <p className="text-cyan-100/80">Values below come from recorded sensor history. Colors use your saved normal ranges.</p>
-          <p className="text-cyan-100/60 mt-3">No new sensor records are created by this view.</p>
         </div> : <div className="card ai-panel">
           <div className="ai-kicker">AI / Data analytics</div>
           <h3 className="text-xl font-bold mt-1 mb-2" style={{ fontFamily: 'Orbitron, sans-serif' }}>Neural pond advisor</h3>
