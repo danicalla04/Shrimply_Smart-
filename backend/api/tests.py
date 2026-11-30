@@ -1303,6 +1303,29 @@ class FeederRateRecalibrationTests(APITestCase):
 
 
 class SeasonDatasetImportTests(APITestCase):
+    def test_replace_pond_seasons_backs_up_then_creates_only_fifteen_batches(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from django.core.management import call_command
+        from .models import HarvestEntry, Season, SeasonDataset, SeasonHistory
+
+        old = Season.objects.create(name='s11', start_date='2026-08-09', is_active=False)
+        HarvestEntry.objects.create(season=old, date='2026-09-13', amount=9000, unit='kg')
+        SeasonHistory.objects.create(season_name='s11', start_date='2026-08-09')
+        with TemporaryDirectory() as folder:
+            call_command('replace_pond_seasons_from_dataset', backup_dir=folder, verbosity=0)
+            backups = list(Path(folder).glob('pond-seasons-*.json'))
+            self.assertEqual(len(backups), 1)
+            self.assertIn('s11', backups[0].read_text(encoding='utf-8'))
+        self.assertEqual(Season.objects.count(), 15)
+        self.assertEqual(SeasonDataset.objects.count(), 15)
+        self.assertFalse(Season.objects.filter(name='s11').exists())
+        self.assertEqual(SeasonHistory.objects.count(), 0)
+        self.assertEqual(HarvestEntry.objects.count(), 0)
+        self.assertEqual(list(Season.objects.filter(is_active=True).values_list('name', flat=True)), ['Batch 15'])
+        self.assertEqual(sum(len(d.feeding_days) for d in SeasonDataset.objects.all()), 841)
+        self.assertEqual(sum(len(d.sampling_rows) for d in SeasonDataset.objects.all()), 93)
+
     def test_existing_eleven_seasons_keep_their_harvests_and_only_missing_batches_are_added(self):
         from django.core.management import call_command
         from .models import HarvestEntry, Season, SeasonDataset
