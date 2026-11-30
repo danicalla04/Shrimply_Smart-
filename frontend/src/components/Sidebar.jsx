@@ -23,6 +23,7 @@ const Sidebar = ({ open, collapsed, onToggle, onNavigate }) => {
   const navigate = useNavigate()
   const { t } = useLanguage()
   const [alertCount, setAlertCount] = useState(0)
+  const recordingDashboard = location.pathname === '/dashboard' && new URLSearchParams(location.search).get('normal_view') !== '1'
 
   const refreshAlertBadge = async () => {
     try {
@@ -34,6 +35,10 @@ const Sidebar = ({ open, collapsed, onToggle, onNavigate }) => {
   }
 
   useEffect(() => {
+    if (recordingDashboard) {
+      setAlertCount(0)
+      return undefined
+    }
     refreshAlertBadge()
     const id = setInterval(refreshAlertBadge, 15_000)
     window.addEventListener('alerts-changed', refreshAlertBadge)
@@ -41,9 +46,10 @@ const Sidebar = ({ open, collapsed, onToggle, onNavigate }) => {
       clearInterval(id)
       window.removeEventListener('alerts-changed', refreshAlertBadge)
     }
-  }, [location.pathname])
+  }, [location.pathname, recordingDashboard])
 
   useEffect(() => {
+    if (recordingDashboard) return undefined
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {})
     }
@@ -62,7 +68,7 @@ const Sidebar = ({ open, collapsed, onToggle, onNavigate }) => {
     }
     alertWebSocket.connect(onAlertPush)
     return () => alertWebSocket.disconnect(onAlertPush)
-  }, [])
+  }, [recordingDashboard])
 
   const logout = () => {
     localStorage.removeItem('access_token')
@@ -101,7 +107,7 @@ const Sidebar = ({ open, collapsed, onToggle, onNavigate }) => {
             >
               <span className="aq-nav-ico">{item.icon}</span>
               <span className="aq-nav-label">{item.label}</span>
-              {item.badge && alertCount > 0 ? (
+              {item.badge && !recordingDashboard && alertCount > 0 ? (
                 <span className="aq-badge">{alertCount > 99 ? '99+' : alertCount}</span>
               ) : null}
             </Link>

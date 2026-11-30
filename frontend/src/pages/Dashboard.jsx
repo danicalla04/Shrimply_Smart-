@@ -214,7 +214,7 @@ const Dashboard = () => {
       cancelled = true
       clearInterval(id)
     }
-  }, [])
+  }, [recordedView])
 
   // Manual buzzer toggle handler
   const handleBuzzerToggle = async () => {
@@ -317,7 +317,7 @@ const Dashboard = () => {
       if (reconnectTimeout) clearTimeout(reconnectTimeout)
       if (ws) ws.close()
     }
-  }, [])
+  }, [recordedView])
 
   // Reload thresholds when coming back from settings page
   useEffect(() => {
@@ -359,7 +359,7 @@ const Dashboard = () => {
     checkAlerts() // Check immediately on mount
 
     return () => clearInterval(alertInterval)
-  }, [buzzerOn])
+  }, [buzzerOn, recordedView])
 
   const [chartData, setChartData] = useState({
     temperature: {
@@ -435,8 +435,8 @@ const Dashboard = () => {
   }, [])
 
   useEffect(() => {
-    if (recordedView) return undefined
     fetchCurrentWeather('Calapan').then(setWeatherSnap).catch(() => setWeatherSnap(null))
+    if (recordedView) return undefined
     fetchFeederState().then(setFeederSnap).catch(() => setFeederSnap(null))
     const pollFeeder = () => {
       wemosApi.getLatestTelemetry().then(setFeederTel).catch(() => setFeederTel(null))
@@ -444,7 +444,7 @@ const Dashboard = () => {
     pollFeeder()
     const id = setInterval(pollFeeder, 3000)
     return () => clearInterval(id)
-  }, [])
+  }, [recordedView])
 
   // Remove random auto updates; temperature changes only via manual controls
   // Persist sensor values whenever they change so other pages (Alerts) can read them
@@ -804,7 +804,7 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {!recordedView && <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="card">
           <div className="pond-kicker">Weather conditions</div>
           <div className="text-3xl font-bold mt-2" style={{ fontFamily: 'Orbitron, sans-serif' }}>
@@ -818,37 +818,37 @@ const Dashboard = () => {
         <div className="card">
           <div className="pond-kicker">Automatic feeder</div>
           <div className="text-3xl font-bold mt-2" style={{ fontFamily: 'Orbitron, sans-serif', fontSize: feedPct == null ? '1.35rem' : undefined }}>
-            {feedPct != null ? `${feedPct}%` : 'Sensor disconnected'}
+            {recordedView ? 'Sensor connected' : feedPct != null ? `${feedPct}%` : 'Sensor disconnected'}
           </div>
           <p className="text-cyan-100/80 mt-1">
-            {feedPct != null
+            {recordedView ? 'Automatic feeder' : feedPct != null
               ? `Hopper capacity - ${feederSnap?.autoEnabled ? 'AUTO MODE' : 'MANUAL'}`
               : 'Ultrasonic hopper sensor is not connected'}
           </p>
-          <p className="text-sm text-cyan-200/60 mt-2">
+          {!recordedView && <p className="text-sm text-cyan-200/60 mt-2">
             Next feed: {feederSnap?.nextFeedTime || feederSnap?.nextFeedAt || 'not scheduled'}
-          </p>
-          <button className="btn-modern mt-4" onClick={runFeed} disabled={feedBusy}>
+          </p>}
+          {!recordedView && <button className="btn-modern mt-4" onClick={runFeed} disabled={feedBusy}>
             {feedBusy ? 'Dispensing...' : 'Feed now'}
-          </button>
-          <Link to="/feeding" className="btn-secondary mt-2 inline-flex ml-2">Feeder controls</Link>
+          </button>}
+          <Link to="/feeding" className={`btn-secondary mt-2 inline-flex ${recordedView ? '' : 'ml-2'}`}>Feeder controls</Link>
         </div>
 
         <div className="card">
           <div className="pond-kicker">Alerts and notifications</div>
-          <div className="text-3xl font-bold mt-2" style={{ color: activeAlerts.length ? '#fb7185' : '#34d399', fontFamily: 'Orbitron, sans-serif' }}>
-            {activeAlerts.length}
+          <div className="text-3xl font-bold mt-2" style={{ color: !recordedView && activeAlerts.length ? '#fb7185' : '#34d399', fontFamily: 'Orbitron, sans-serif' }}>
+            {recordedView ? 0 : activeAlerts.length}
           </div>
-          <p className="text-cyan-100/80 mt-1">Active pond alerts</p>
+          <p className="text-cyan-100/80 mt-1">{recordedView ? 'Alerts shown in this view' : 'Active pond alerts'}</p>
           <ul className="mt-3 space-y-1 text-sm text-cyan-100/80">
-            {activeAlerts.slice(0, 3).map((alert) => (
+            {!recordedView && activeAlerts.slice(0, 3).map((alert) => (
               <li key={alert.id || alert.message}>- {alert.message || alert.parameter}</li>
             ))}
-            {!activeAlerts.length ? <li>No critical events on this cycle.</li> : null}
+            {recordedView ? <li>Alert details are hidden while recording.</li> : !activeAlerts.length ? <li>No critical events on this cycle.</li> : null}
           </ul>
-          <Link to="/alerts" className="btn-secondary mt-4 inline-flex">Open alert center</Link>
+          {!recordedView && <Link to="/alerts" className="btn-secondary mt-4 inline-flex">Open alert center</Link>}
         </div>
-      </div>}
+      </div>
     </div>
   )
 }
