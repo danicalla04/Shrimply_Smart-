@@ -2,7 +2,7 @@
 import { Link } from 'react-router-dom'
 import { getThresholds, fetchThresholds } from '../services/settings'
 import { classifySensor, summarizeOverallQuality, TONE_BADGE_CLASS } from '../services/sensorLabels'
-import { fetchLatestSensors, getSensorReadings, isSensorDisconnected, isSensorStreamFresh, normalizeSensorValue } from '../services/sensors'
+import { fetchLatestSensors, getSensorReadings, isCsvSensorSource, isSensorDisconnected, isSensorStreamFresh, normalizeSensorValue } from '../services/sensors'
 import { getWaterQualityStatus } from '../services/waterQuality'
 import { controlBuzzer, playBeeperSound } from '../services/buzzer'
 import { fetchActiveAlerts } from '../services/alerts'
@@ -59,13 +59,14 @@ async function fetchDashboardSensors(recordedView) {
 
 const Dashboard = () => {
   const { t } = useLanguage()
-  const recordedView = new URLSearchParams(window.location.search).get('normal_view') !== '1'
+  const recordedView = new URLSearchParams(window.location.search).get('recorded_view') === '1'
   // Core metric states (read from sensors)
   const [temperature, setTemperature] = useState(null)
   const [phLevel, setPhLevel] = useState(null)
   const [turbidity, setTurbidity] = useState(null)
   const [tds, setTds] = useState(null)
   const [lastSensorTimestamp, setLastSensorTimestamp] = useState(null)
+  const [sensorSourceFile, setSensorSourceFile] = useState(null)
   const [lastRecorded, setLastRecorded] = useState({})
   const [nowTs, setNowTs] = useState(() => Date.now())
   const [thresholds, setThresholds] = useState({})
@@ -89,6 +90,7 @@ const Dashboard = () => {
     setTurbidity(normalizeSensorValue('turbidity', sensorsData.turbidity))
     setTds(normalizeSensorValue('tds', sensorsData.tds))
     setLastSensorTimestamp(sensorsData.timestamp || null)
+    setSensorSourceFile(sensorsData.source_file || null)
   }
 
   const reloadChartHistory = async () => {
@@ -632,7 +634,8 @@ const Dashboard = () => {
   }
 
   const sensorAgeMs = lastSensorTimestamp ? (Date.now() - new Date(lastSensorTimestamp).getTime()) : Number.POSITIVE_INFINITY
-  const sensorOnline = isSensorStreamFresh(lastSensorTimestamp, nowTs)
+  const csvFeed = isCsvSensorSource(sensorSourceFile)
+  const sensorOnline = isSensorStreamFresh(lastSensorTimestamp, nowTs, sensorSourceFile)
   const overallQuality = summarizeOverallQuality({
     temperature,
     ph: phLevel,
@@ -648,7 +651,9 @@ const Dashboard = () => {
   const overallSummary = recordedView
     ? `Saved sensor measurements${recordedTimestamp ? ` from ${new Date(recordedTimestamp).toLocaleString()}` : ''}. These are historical readings.`
     : !sensorOnline
-      ? 'No live water-quality packet from WeMos. The gauges show the last recorded values where available.'
+      ? csvFeed ? 'The dated CSV feed has no recent row. Gauges show its last recorded values.' : 'No live water-quality packet from WeMos. The gauges show the last recorded values where available.'
+      : csvFeed
+        ? `Water-quality values from the dated CSV feed, recorded ${new Date(lastSensorTimestamp).toLocaleString()}. Physical sensor connection is separate.`
       : overallQuality.tone === 'good'
         ? overallQuality.summary
         : [overallQuality.summary, overallPoorText].filter(Boolean).join(' ')
@@ -672,7 +677,7 @@ const Dashboard = () => {
   const feederOnline = isFeederTelemetryFresh(feederTel?.timestamp, nowTs)
   const feedPct = feederOnline ? hopperPercentFromDistance(feederTel?.distance_cm, feederSnap?.hopperEmptyDistanceCm) : null
   const insights = []
-  if (!sensorOnline) insights.push(`Water quality sensors are disconnected. No live packet from WeMos for ${formatOfflineDuration(sensorAgeMs)}.`)
+  if (!sensorOnline) insights.push(csvFeed ? `No new CSV water-quality row for ${formatOfflineDuration(sensorAgeMs)}.` : `Water quality sensors are disconnected. No live packet from WeMos for ${formatOfflineDuration(sensorAgeMs)}.`)
   else {
     insights.push(overallQuality.summary)
     if (overallQuality.poor.length) insights.push(`Out of range: ${overallPoorText}.`)
@@ -713,7 +718,7 @@ const Dashboard = () => {
         <div className="flex items-center gap-3">
           <span className={`aq-live ${sensorOnline && !recordedView ? '' : 'is-off'}`}>
             <i />
-            {recordedView ? 'Recorded data' : sensorOnline ? 'Sensors live' : 'Sensors offline'}
+            {recordedView ? 'Recorded data' : csvFeed ? sensorOnline ? 'CSV feed active' : 'CSV feed paused' : sensorOnline ? 'Sensors live' : 'Sensors offline'}
           </span>
           {!recordedView && <button className="btn-modern" onClick={handleRefresh} disabled={refreshing}>
             {refreshing ? 'Syncing...' : 'Sync pond'}

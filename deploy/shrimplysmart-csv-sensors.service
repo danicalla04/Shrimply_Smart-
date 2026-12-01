@@ -1,0 +1,13 @@
+[Unit]
+Description=Import dated CSV water quality readings
+After=network-online.target mariadb.service mysql.service
+
+[Service]
+Type=simple
+WorkingDirectory=/var/www/shrimplysmart/backend
+ExecStart=/var/www/shrimplysmart/backend/.venv/bin/python -u manage.py import_dec_water_quality --loop
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

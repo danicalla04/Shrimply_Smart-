@@ -12,7 +12,7 @@ import {
 import GaugeRing from '../components/GaugeRing'
 import SeasonSensorAverages from '../components/SeasonSensorAverages'
 import { classifySensor, summarizeOverallQuality } from '../services/sensorLabels'
-import { fetchLatestSensors, getSensorReadings, isSensorDisconnected, isSensorStreamFresh, normalizeSensorValue } from '../services/sensors'
+import { fetchLatestSensors, getSensorReadings, isCsvSensorSource, isSensorDisconnected, isSensorStreamFresh, normalizeSensorValue } from '../services/sensors'
 import { fetchThresholds } from '../services/settings'
 import { useLanguage } from '../context/LanguageContext'
 
@@ -135,6 +135,7 @@ export default function WaterQuality() {
   const [tds, setTds] = useState(null)
   const [thresholds, setThresholds] = useState({})
   const [stamp, setStamp] = useState(null)
+  const [sourceFile, setSourceFile] = useState(null)
   const [nowTs, setNowTs] = useState(() => Date.now())
   const [history, setHistory] = useState([])
   const [rangeId, setRangeId] = useState('all')
@@ -159,6 +160,7 @@ export default function WaterQuality() {
       setTurbidity(normalizeSensorValue('turbidity', latest.turbidity))
       setTds(normalizeSensorValue('tds', latest.tds))
       setStamp(latest.timestamp || null)
+      setSourceFile(latest.source_file || null)
       const packetRows = [...(readings.results || [])]
       const rows = rowsFromDatabase(packetRows, range.hours)
       setHistory([...rows].reverse())
@@ -181,7 +183,8 @@ export default function WaterQuality() {
     return () => clearInterval(id)
   }, [])
 
-  const sensorOnline = isSensorStreamFresh(stamp, nowTs)
+  const csvFeed = isCsvSensorSource(sourceFile)
+  const sensorOnline = isSensorStreamFresh(stamp, nowTs, sourceFile)
   const overall = summarizeOverallQuality({ temperature, ph, turbidity, tds }, thresholds)
   const toneOf = (key, value) => {
     if (!sensorOnline || isSensorDisconnected(key, value)) return 'offline'
@@ -201,7 +204,7 @@ export default function WaterQuality() {
       <div className="pond-kicker">Sensor laboratory</div>
       <h1 className="aq-title">Water Quality</h1>
       <p className="aq-sub mb-5">
-        Sensor history. Last reading: {stamp ? new Date(stamp).toLocaleString() : 'none yet'}. Overall: {!sensorOnline ? 'N/A OFFLINE' : overall.title}{history.length ? ` · ${history.length} recent packets shown` : ' · no packets in this window'}
+        {csvFeed ? 'CSV feed (updates every 8 minutes)' : 'Sensor history'}. Last reading: {stamp ? new Date(stamp).toLocaleString() : 'none yet'}. Overall: {!sensorOnline ? 'N/A OFFLINE' : overall.title}{history.length ? ` · ${history.length} recent records shown` : ' · no records in this window'}
       </p>
 
       <div className="gauge-grid mb-5">
@@ -213,7 +216,7 @@ export default function WaterQuality() {
               <GaugeRing value={g.value} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={!sensorOnline && g.value !== null ? 'normal' : level} />
               <h3>{g.title}</h3>
               <span className={`tone-chip ${level}`}>
-                {level === 'offline' ? g.value === null ? 'Sensor disconnected' : 'Last recorded · sensor offline' : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
+                {level === 'offline' ? g.value === null ? 'No reading' : csvFeed ? 'CSV feed paused · last recorded' : 'Last recorded · sensor offline' : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
               </span>
             </div>
           )

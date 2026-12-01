@@ -33,7 +33,10 @@ def assess_hardware_status(now=None):
     feeder_percent = None
     feeder_source = None
 
-    reading = SensorReading.objects.first()
+    # A dated CSV feed can update the website, but cannot prove physical probes
+    # are connected and must never control the WeMos LED/buzzer.
+    from .csv_sensor_feed import CSV_SENSOR_SOURCE
+    reading = SensorReading.objects.exclude(source_file=CSV_SENSOR_SOURCE).first()
     if not reading or not fresh(reading.timestamp, now, SENSOR_MAX_AGE_SECONDS):
         disconnected = True
         issues.append('Sensor readings are missing or older than 30 seconds.')

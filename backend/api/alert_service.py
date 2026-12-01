@@ -61,6 +61,9 @@ class AlertService:
     @staticmethod
     def check_reading_and_create_alerts(sensor_reading):
         """Check a single sensor reading against thresholds and create alerts if needed"""
+        from .csv_sensor_feed import is_csv_sensor_reading
+        if is_csv_sensor_reading(sensor_reading):
+            return []
         start_time = time.time()
         logger.info(f'═══════════════════════════════════════════════════════════')
         logger.info(f'[ALERT_CHECK] Starting alert check for reading #{sensor_reading.id}')
@@ -666,6 +669,9 @@ class AlertService:
         Also alert if the latest reading itself is stale (no data for 30s).
         Returns list of newly created Alert objects.
         """
+        from .csv_sensor_feed import is_csv_sensor_reading
+        if is_csv_sensor_reading(sensor_reading):
+            return []
         created = []
         now = timezone.now()
         dedupe_minutes = dedupe_minutes or AlertService.DISCONNECT_DEDUPE_MINUTES

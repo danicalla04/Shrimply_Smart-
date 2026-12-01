@@ -10,13 +10,19 @@ export const DEFAULT_SENSORS = Object.freeze({
 })
 
 export const SENSOR_STALE_MS = 30_000
+export const CSV_SENSOR_SOURCE = 'water_quality_weather_adjusted_dec02-05_2026.csv'
 
-export function isSensorStreamFresh(timestamp, now = Date.now()) {
+export function isCsvSensorSource(source) {
+  return source === CSV_SENSOR_SOURCE
+}
+
+export function isSensorStreamFresh(timestamp, now = Date.now(), source = null) {
   if (!timestamp) return false
   const age = now - new Date(timestamp).getTime()
   // The page clock ticks once a second, so a brand-new packet can look
   // slightly in the future and was flashing offline for that one second.
-  return Number.isFinite(age) && age >= -5_000 && age <= SENSOR_STALE_MS
+  const maxAge = isCsvSensorSource(source) ? 10 * 60_000 : SENSOR_STALE_MS
+  return Number.isFinite(age) && age >= -5_000 && age <= maxAge
 }
 
 export function getDefaultSensors() {
@@ -54,6 +60,7 @@ export async function fetchLatestSensors() {
       turbidity: normalizeSensorValue('turbidity', data?.turbidity),
       tds: normalizeSensorValue('tds', data?.tds),
       timestamp: data?.timestamp || null,
+      source_file: data?.source_file || null,
     }
 
     console.log('[API] Latest sensors response:', normalized)
