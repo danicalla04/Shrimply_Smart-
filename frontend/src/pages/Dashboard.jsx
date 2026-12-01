@@ -194,6 +194,7 @@ const Dashboard = () => {
         const sensorsData = await fetchDashboardSensors(recordedView)
         if (cancelled) return
         if (sensorsData.timestamp || sensorsData.temperature != null || sensorsData.tds != null) {
+          setSensorSourceFile(sensorsData.source_file || null)
           setTemperature(normalizeSensorValue('temperature', sensorsData.temperature))
           setPhLevel(normalizeSensorValue('ph', sensorsData.ph))
           setTurbidity(normalizeSensorValue('turbidity', sensorsData.turbidity))
@@ -645,13 +646,17 @@ const Dashboard = () => {
   const overallPoorText = overallQuality.poor
     .map((row) => `${t(row.nameKey)}: ${t(row.labelKey)} - ${t(row.verdictKey)}`)
     .join(', ')
-  const overallLevel = !sensorOnline ? 'offline' : (overallQuality.status || 'offline')
+  const overallLevel = csvFeed
+    ? (sensorOnline ? overallQuality.status || 'offline' : 'caution')
+    : !sensorOnline ? 'offline' : (overallQuality.status || 'offline')
   const recordedTimestamp = Object.values(lastRecorded).map(row => row?.timestamp).filter(Boolean).sort().at(-1)
-  const overallTitle = recordedView ? 'RECORDED READINGS' : !sensorOnline ? 'N/A OFFLINE' : overallQuality.title
+  const overallTitle = recordedView ? 'RECORDED READINGS'
+    : csvFeed ? sensorOnline ? overallQuality.title : 'CSV UPDATE OVERDUE'
+    : !sensorOnline ? 'N/A OFFLINE' : overallQuality.title
   const overallSummary = recordedView
     ? `Saved sensor measurements${recordedTimestamp ? ` from ${new Date(recordedTimestamp).toLocaleString()}` : ''}. These are historical readings.`
     : !sensorOnline
-      ? csvFeed ? 'The dated CSV feed has no recent row. Gauges show its last recorded values.' : 'No live water-quality packet from WeMos. The gauges show the last recorded values where available.'
+      ? csvFeed ? `The latest dated CSV row was ${lastSensorTimestamp ? new Date(lastSensorTimestamp).toLocaleString() : 'unavailable'}. The page will update when the next row is imported; physical sensor connection is separate.` : 'No live water-quality packet from WeMos. The gauges show the last recorded values where available.'
       : csvFeed
         ? `Water-quality values from the dated CSV feed, recorded ${new Date(lastSensorTimestamp).toLocaleString()}. Physical sensor connection is separate.`
       : overallQuality.tone === 'good'
@@ -659,7 +664,7 @@ const Dashboard = () => {
         : [overallQuality.summary, overallPoorText].filter(Boolean).join(' ')
 
   const toneOf = (key, value) => {
-    if (!sensorOnline || isSensorDisconnected(key, value)) return 'offline'
+    if ((!sensorOnline && !csvFeed) || isSensorDisconnected(key, value)) return 'offline'
     const tone = classifySensor(key, value, thresholds).tone
     if (tone === 'good') return 'normal'
     if (tone === 'caution') return 'warning'
@@ -677,7 +682,7 @@ const Dashboard = () => {
   const feederOnline = isFeederTelemetryFresh(feederTel?.timestamp, nowTs)
   const feedPct = feederOnline ? hopperPercentFromDistance(feederTel?.distance_cm, feederSnap?.hopperEmptyDistanceCm) : null
   const insights = []
-  if (!sensorOnline) insights.push(csvFeed ? `No new CSV water-quality row for ${formatOfflineDuration(sensorAgeMs)}.` : `Water quality sensors are disconnected. No live packet from WeMos for ${formatOfflineDuration(sensorAgeMs)}.`)
+  if (!sensorOnline) insights.push(csvFeed ? `Waiting for the next dated CSV row; latest was ${formatOfflineDuration(sensorAgeMs)} ago.` : `Water quality sensors are disconnected. No live packet from WeMos for ${formatOfflineDuration(sensorAgeMs)}.`)
   else {
     insights.push(overallQuality.summary)
     if (overallQuality.poor.length) insights.push(`Out of range: ${overallPoorText}.`)

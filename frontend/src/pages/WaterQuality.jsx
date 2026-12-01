@@ -187,7 +187,7 @@ export default function WaterQuality() {
   const sensorOnline = isSensorStreamFresh(stamp, nowTs, sourceFile)
   const overall = summarizeOverallQuality({ temperature, ph, turbidity, tds }, thresholds)
   const toneOf = (key, value) => {
-    if (!sensorOnline || isSensorDisconnected(key, value)) return 'offline'
+    if ((!sensorOnline && !csvFeed) || isSensorDisconnected(key, value)) return 'offline'
     const tone = classifySensor(key, value, thresholds).tone
     return tone === 'good' ? 'normal' : tone === 'caution' ? 'warning' : tone === 'bad' ? 'critical' : 'offline'
   }
@@ -204,7 +204,7 @@ export default function WaterQuality() {
       <div className="pond-kicker">Sensor laboratory</div>
       <h1 className="aq-title">Water Quality</h1>
       <p className="aq-sub mb-5">
-        {csvFeed ? 'CSV feed (updates every 8 minutes)' : 'Sensor history'}. Last reading: {stamp ? new Date(stamp).toLocaleString() : 'none yet'}. Overall: {!sensorOnline ? 'N/A OFFLINE' : overall.title}{history.length ? ` · ${history.length} recent records shown` : ' · no records in this window'}
+        {csvFeed ? 'CSV feed (updates every 8 minutes)' : 'Sensor history'}. Last reading: {stamp ? new Date(stamp).toLocaleString() : 'none yet'}. Overall: {csvFeed && !sensorOnline ? 'CSV update overdue' : !sensorOnline ? 'N/A OFFLINE' : overall.title}{history.length ? ` · ${history.length} recent records shown` : ' · no records in this window'}
       </p>
 
       <div className="gauge-grid mb-5">
@@ -213,7 +213,7 @@ export default function WaterQuality() {
           const reading = classifySensor(g.key, g.value, thresholds)
           return (
             <div key={g.key} className="card gauge-card">
-              <GaugeRing value={g.value} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={!sensorOnline && g.value !== null ? 'normal' : level} />
+              <GaugeRing value={g.value} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={!sensorOnline && !csvFeed && g.value !== null ? 'normal' : level} />
               <h3>{g.title}</h3>
               <span className={`tone-chip ${level}`}>
                 {level === 'offline' ? g.value === null ? 'No reading' : csvFeed ? 'CSV feed paused · last recorded' : 'Last recorded · sensor offline' : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
