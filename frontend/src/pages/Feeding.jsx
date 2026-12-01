@@ -1318,7 +1318,7 @@ export default function Feeding() {
                 ML Feed Recommendation
               </h3>
               <p className="text-sm text-slate-600 mb-4">
-                Weather + DOC model (kg/day). Does not change Feed Once — that still uses your input amount for machine testing.
+                Weather, batch growth, and recent recorded feeding (kg/day). Feed Once still uses your input amount for machine testing.
               </p>
               <div className="flex flex-wrap gap-3 mb-4">
                 <button
@@ -1357,7 +1357,7 @@ export default function Feeding() {
                       <div className="text-xs text-slate-500 uppercase">Total today</div>
                       <div className="text-2xl font-bold text-emerald-700">{mlRec.total_kg} kg</div>
                       {mlRec.base_total_kg != null && (
-                        <div className="text-[11px] text-slate-400">base {mlRec.base_total_kg} kg before growth scale</div>
+                        <div className="text-[11px] text-slate-400">Model baseline: {mlRec.base_total_kg} kg before growth adjustment</div>
                       )}
                     </div>
                     <div className="p-3 bg-white rounded-xl border border-emerald-100">
@@ -1365,7 +1365,7 @@ export default function Feeding() {
                       <div className="text-2xl font-bold text-slate-800">{mlRec.doc}</div>
                     </div>
                     <div className="p-3 bg-white rounded-xl border border-emerald-100">
-                      <div className="text-xs text-slate-500 uppercase">Growth scale</div>
+                      <div className="text-xs text-slate-500 uppercase">Model growth scale</div>
                       <div className="text-2xl font-bold text-slate-800">{Math.round((mlRec.growth_scale || 1) * 100)}%</div>
                       <div className="text-[11px] text-slate-500">
                         {mlRec.growth?.shrimp_count != null ? `${Number(mlRec.growth.shrimp_count).toLocaleString()} pcs` : '—'}
@@ -1380,11 +1380,18 @@ export default function Feeding() {
                       </div>
                     </div>
                   </div>
+                  {mlRec.recommendation_source === 'recent_batch_records' && (
+                    <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                      Based on {mlRec.recent_batch_feed?.days} complete {mlRec.season?.name || 'batch'} feed days
+                      {' '}through {mlRec.recent_batch_feed?.latest_date}; the model estimate differed substantially.
+                      {' '}These are recorded amounts, not measured feed delivered. Review before applying.
+                    </div>
+                  )}
                   {(mlRec.season?.from_growth_metric || mlRec.growth) && (
                     <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2">
-                      Using Growth Dashboard: count={mlRec.season?.stocks ?? mlRec.growth?.shrimp_count} ·
+                      Using batch shrimp data: count={mlRec.season?.stocks ?? mlRec.growth?.shrimp_count} ·
                       ABW={mlRec.season?.abw_g ?? mlRec.growth?.abw_g} g ·
-                      combined scale {Math.round((mlRec.combined_scale || 1) * 100)}%
+                      model scale {Math.round((mlRec.combined_scale || 1) * 100)}%
                       {mlRec.total_grams != null ? ` · ≈ ${mlRec.total_grams.toLocaleString()} g/day` : ''}
                     </div>
                   )}

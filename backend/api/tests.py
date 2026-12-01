@@ -19,6 +19,91 @@ class SensorCalibrationFormulaTests(APITestCase):
         self.assertIsNone(apply_calibration_value('tds', None, calibration))
 
 
+class FeedRecommendationSeasonDataTests(APITestCase):
+    def test_active_batch_uses_saved_pond_count_and_weight_without_daily_metric(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.utils import timezone
+        from .models import Season
+        from .views import FeederViewSet
+
+        Season.objects.create(
+            name='Batch 16', start_date=timezone.localdate() - timedelta(days=75),
+            is_active=True, initial_shrimp_quantity=489000,
+            current_shrimp_quantity=400000, average_shrimp_weight_grams=18.98,
+        )
+        with patch('api.ml_feed_recommend.fetch_today_weather', return_value={}), \
+                patch('api.ml_feed_recommend.recommend_feed', return_value={}) as recommend:
+            result = FeederViewSet()._build_ml_feed_recommendation(None)
+
+        self.assertEqual(result['season']['stocks'], 400000)
+        self.assertEqual(result['season']['abw_g'], 18.98)
+        self.assertTrue(result['season']['started'])
+        self.assertEqual(recommend.call_args.kwargs['current_stocks'], 400000)
+        self.assertEqual(recommend.call_args.kwargs['abw_g'], 18.98)
+        self.assertEqual(recommend.call_args.kwargs['initial_stocks'], 489000)
+
+    def test_batch16_uses_sampling_and_recent_complete_feed_days_when_model_is_low(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from django.utils import timezone
+        from .models import Season, SeasonDataset
+        from .views import FeederViewSet
+
+        today = timezone.localdate()
+        season = Season.objects.create(
+            name='Batch 16', start_date=today - timedelta(days=75), is_active=True,
+            current_shrimp_quantity=0, average_shrimp_weight_grams=0,
+        )
+        daily_slots = ['06:00', '09:30', '13:00', '16:30', '19:00']
+        feed_totals = [98.5, 92, 84.5]
+        feed_days = []
+        for days_ago, total in enumerate(feed_totals, start=1):
+            portions = [total / 5] * 5
+            feed_days.append({
+                'date': (today - timedelta(days=days_ago)).isoformat(),
+                'total_feed_kg': total,
+                **{f'{slot}_kg': amount for slot, amount in zip(daily_slots, portions)},
+            })
+        SeasonDataset.objects.create(
+            season=season, batch_number=16, feeding_days=feed_days,
+            sampling_rows=[{
+                'sample_date': (today - timedelta(days=2)).isoformat(),
+                'date_status': 'accepted', 'abw_g': 18.98,
+                'biomass_kg': 2514, 'stocked_pcs': 489000,
+            }],
+        )
+        low_plan = {
+            'slots_kg': dict(zip(daily_slots, [0.82, 0.41, 0.14, 0.52, 0.39])),
+            'total_kg': 2.28, 'base_total_kg': 28.45,
+        }
+        with patch('api.ml_feed_recommend.fetch_today_weather', return_value={}), \
+                patch('api.ml_feed_recommend.recommend_feed', return_value=low_plan) as recommend:
+            result = FeederViewSet()._build_ml_feed_recommendation(None)
+
+        self.assertEqual(result['season']['abw_g'], 18.98)
+        self.assertGreater(result['season']['stocks'], 100000)
+        self.assertEqual(recommend.call_args.kwargs['initial_stocks'], 489000)
+        self.assertEqual(result['recommendation_source'], 'recent_batch_records')
+        self.assertEqual(result['total_kg'], 92)
+        self.assertAlmostEqual(sum(result['slots_kg'].values()), 92)
+
+    def test_old_or_incomplete_feed_days_do_not_override_model(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .ml_feed_recommend import calibrate_with_recent_batch_feeds
+
+        today = timezone.localdate()
+        plan = {'slots_kg': {'06:00': 2, '09:30': 2}, 'total_kg': 4}
+        days = [
+            {'date': (today - timedelta(days=20)).isoformat(),
+             '06:00_kg': 20, '09:30_kg': 20, 'total_feed_kg': 40},
+            {'date': (today - timedelta(days=1)).isoformat(),
+             '06:00_kg': 20, 'total_feed_kg': 20},
+        ]
+        self.assertEqual(calibrate_with_recent_batch_feeds(plan, days, today)['total_kg'], 4)
+
+
 class SourceBackedAnalyticsTests(APITestCase):
     def test_active_batch_uses_sensor_history_and_sampling_without_new_growth_rows(self):
         from datetime import datetime, time, timedelta

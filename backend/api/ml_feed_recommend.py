@@ -9,8 +9,9 @@ from __future__ import annotations
 import logging
 import math
 import pickle
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import numpy as np
@@ -210,3 +211,68 @@ def recommend_feed(
             "Feed Once still uses your manual machine portion."
         ),
     }
+
+
+def calibrate_with_recent_batch_feeds(plan: dict[str, Any], feeding_days: list[dict],
+                                      on_date: date | None = None) -> dict[str, Any]:
+    """Use recent complete source days when the model is far from this batch's records.
+
+    Historical workbook amounts are recorded feed plans, not measured dispensing.
+    Incomplete days and older records must not set a current feeder schedule.
+    """
+    on_date = on_date or date.today()
+    slots = list(plan.get("slots_kg") or {})
+    if not slots:
+        return plan
+
+    complete = []
+    for row in feeding_days or []:
+        try:
+            feed_date = date.fromisoformat(str(row["date"]))
+            values = [float(row[f"{slot}_kg"]) for slot in slots]
+            total = float(row["total_feed_kg"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (on_date - timedelta(days=14) <= feed_date < on_date):
+            continue
+        if row.get("review") or total <= 0 or any(value < 0 for value in values):
+            continue
+        if abs(sum(values) - total) > max(0.1, total * 0.02):
+            continue
+        complete.append((feed_date, values, total))
+
+    complete.sort(key=lambda item: item[0], reverse=True)
+    recent = complete[:3]
+    if len(recent) < 3:
+        return plan
+
+    recorded_total = median(item[2] for item in recent)
+    model_total = float(plan.get("total_kg") or 0)
+    plan["recent_batch_feed"] = {
+        "median_kg": recorded_total,
+        "dates": [item[0].isoformat() for item in recent],
+        "days": len(recent),
+        "latest_date": recent[0][0].isoformat(),
+    }
+    if recorded_total <= 0 or 0.75 * recorded_total <= model_total <= 1.25 * recorded_total:
+        plan["recommendation_source"] = "model"
+        return plan
+
+    # The model was trained on other batches. An outlying prediction must not
+    # overwrite this batch's consistent, recent feeding amounts.
+    slot_medians = [median(item[1][index] for item in recent) for index in range(len(slots))]
+    slot_total = sum(slot_medians)
+    if slot_total <= 0:
+        return plan
+    amounts = [round(recorded_total * value / slot_total, 2) for value in slot_medians]
+    amounts[-1] = round(recorded_total - sum(amounts[:-1]), 2)
+    plan["slots_kg"] = dict(zip(slots, amounts))
+    plan["total_kg"] = round(sum(amounts), 2)
+    plan["total_grams"] = int(round(plan["total_kg"] * 1000))
+    plan["recommendation_source"] = "recent_batch_records"
+    plan["note"] = (
+        "The model estimate differed substantially from this batch's last three "
+        "complete recorded feed days, so their median was used. Recorded amounts "
+        "are not proof of feed physically dispensed. Review before applying."
+    )
+    return plan

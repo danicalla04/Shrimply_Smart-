@@ -1635,7 +1635,9 @@ class FeederViewSet(viewsets.ModelViewSet):
             return Response({'error': str(e)}, status=500)
 
     def _build_ml_feed_recommendation(self, user, season_id=None, shrimp_count=None, abw_g=None):
-        from .ml_feed_recommend import recommend_feed, compute_doc, fetch_today_weather
+        from .ml_feed_recommend import (
+            recommend_feed, compute_doc, fetch_today_weather, calibrate_with_recent_batch_feeds,
+        )
 
         season = None
         if season_id:
@@ -1645,25 +1647,50 @@ class FeederViewSet(viewsets.ModelViewSet):
         if season is None:
             season = Season.objects.all().order_by('-start_date').first()
 
+        today = timezone.localdate()
         weather = fetch_today_weather()
-        doc = compute_doc(season.start_date if season else None)
+        doc = compute_doc(season.start_date if season else None, today)
 
         # Growth Dashboard live values (prefer latest daily metric, but never
         # trust a metric dated in the future over the season's own live fields —
         # a stray future-dated row would otherwise "win" the -date ordering and
         # serve stale numbers even after the user updates today's data).
-        today = date.today()
-        # A season with no growth-tracking entries yet (e.g. a completed season
-        # that was only bulk-imported from a harvest spreadsheet) hasn't
-        # "started" — none of its static quantity/weight/harvest/density fields
-        # should feed into a "live" recommendation.
+        # Completed seasons without growth entries have no live stock or weight.
+        # The active season may already have valid values saved in Ponds.
         has_any_metric = bool(season) and DailyGrowthMetric.objects.filter(season=season).exists()
-        season_started = bool(season) and has_any_metric
+        # An active batch may have valid Ponds stock and weight before its first
+        # DailyGrowthMetric is saved (as with imported Batch 16 records).
+        season_started = bool(season) and (season.is_active or has_any_metric)
 
         abw = float(getattr(season, 'average_shrimp_weight_grams', 0) or 0) if season_started else 0.0
         current = float(getattr(season, 'current_shrimp_quantity', 0) or 0) if season_started else 0.0
-        initial = current
+        initial = max(current, float(getattr(season, 'initial_shrimp_quantity', 0) or 0)) if season_started else 0.0
         latest_metric = None
+        count_from_sample = False
+        dataset = SeasonDataset.objects.filter(season=season).first() if season else None
+        latest_sample = None
+        if season_started and dataset:
+            valid_samples = []
+            for sample in dataset.sampling_rows or []:
+                try:
+                    sample_date = date.fromisoformat(str(sample.get('sample_date')))
+                    sample_abw = float(sample.get('abw_g') or 0)
+                except (TypeError, ValueError):
+                    continue
+                if sample_date <= today and sample_abw > 0 and sample.get('date_status') in ('accepted', ''):
+                    valid_samples.append((sample_date, sample))
+            if valid_samples:
+                latest_sample = max(valid_samples, key=lambda item: item[0])[1]
+                if abw <= 0:
+                    abw = float(latest_sample['abw_g'])
+                if current <= 0:
+                    biomass = float(latest_sample.get('biomass_kg') or 0)
+                    if biomass > 0:
+                        current = round(biomass * 1000 / float(latest_sample['abw_g']))
+                        count_from_sample = True
+                stocked = float(latest_sample.get('stocked_pcs') or 0)
+                if stocked >= 10000:
+                    initial = max(initial, stocked)
         if season and has_any_metric:
             latest_metric = (
                 DailyGrowthMetric.objects.filter(season=season, date__lte=today)
@@ -1678,7 +1705,10 @@ class FeederViewSet(viewsets.ModelViewSet):
                 and getattr(season, 'updated_at', None)
                 and latest_metric.updated_at >= season.updated_at
             )
-            if latest_metric and (metric_is_newer or not getattr(latest_metric, 'updated_at', None)):
+            if latest_metric and (
+                metric_is_newer or not getattr(latest_metric, 'updated_at', None)
+                or current <= 0 or abw <= 0
+            ):
                 if latest_metric.shrimp_count:
                     current = float(latest_metric.shrimp_count)
                 if latest_metric.avg_weight_grams:
@@ -1690,9 +1720,9 @@ class FeederViewSet(viewsets.ModelViewSet):
                 .first()
             )
             if first_metric and first_metric.shrimp_count:
-                initial = max(float(first_metric.shrimp_count), float(season.current_shrimp_quantity or 0))
+                initial = max(initial, float(first_metric.shrimp_count))
             else:
-                initial = float(season.current_shrimp_quantity or current or 0)
+                initial = max(initial, current)
 
         # Optional live overrides (Growth form preview before save) — these can
         # apply even to a not-yet-started season, since they represent numbers
@@ -1710,15 +1740,15 @@ class FeederViewSet(viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 pass
 
-        if abw <= 0:
-            abw = 2.0  # early DOC default so growth scale still moves
+        if current <= 0 or abw <= 0:
+            raise ValueError('Add a valid shrimp count and average weight in Ponds before requesting a feed plan.')
 
         # Only deduct recorded harvest weight when we're relying on the season's
         # static fields — once daily growth metrics are tracked, shrimp_count
         # already reflects the current (post-harvest) population, so subtracting
         # again would double-count and can drive the estimate to ~0.
         harvested_kg = float(getattr(season, 'total_harvest_kg', 0) or 0) if (season and season_started) else 0.0
-        if not latest_metric and harvested_kg > 0 and abw > 0:
+        if not latest_metric and not count_from_sample and harvested_kg > 0 and abw > 0:
             removed = (harvested_kg * 1000.0) / abw
             current = max(0.0, current - removed)
 
@@ -1733,6 +1763,8 @@ class FeederViewSet(viewsets.ModelViewSet):
             current_stocks=current if current else None,
             abw_g=abw,
         )
+        if dataset:
+            result = calibrate_with_recent_batch_feeds(result, dataset.feeding_days, today)
         result['season'] = {
             'id': season.id if season else None,
             'name': season.name if season else None,
@@ -1747,6 +1779,7 @@ class FeederViewSet(viewsets.ModelViewSet):
             'growth_metric_date': latest_metric.date.isoformat() if latest_metric else None,
             'preview_override': shrimp_count is not None or abw_g is not None,
             'started': season_started,
+            'source_sampling_date': latest_sample.get('sample_date') if latest_sample else None,
         }
         return result
 
@@ -1766,6 +1799,8 @@ class FeederViewSet(viewsets.ModelViewSet):
             ))
         except FileNotFoundError as e:
             return Response({'error': str(e)}, status=503)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=400)
         except Exception as e:
             return Response({'error': str(e)}, status=500)
 
@@ -1816,6 +1851,8 @@ class FeederViewSet(viewsets.ModelViewSet):
                 'weather': plan.get('weather'),
                 'season': plan.get('season'),
                 'model_name': plan.get('model_name'),
+                'recommendation_source': plan.get('recommendation_source', 'model'),
+                'recent_batch_feed': plan.get('recent_batch_feed'),
                 'portion_grams_set': portion_g,
                 'unit': 'kg',
             }
