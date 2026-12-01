@@ -6,14 +6,14 @@ from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 from django.utils import timezone
 from django.db.models import Avg, Min, Max, Count
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from collections import defaultdict
 import json, csv, io, logging, re
 from html import escape as html_escape
 
 from .models import (
     Report, SensorReading, Alert, FeedingLog, HistorySettings,
-    Season, WeatherForecast, HarvestEntry, DailyGrowthMetric,
+    Season, SeasonDataset, WeatherForecast, HarvestEntry, DailyGrowthMetric,
 )
 from .serializers import ReportSerializer, HarvestEntrySerializer
 from .season_datasets import build_dataset_daily_rows, load_harvest_record
@@ -282,6 +282,14 @@ def _attach_seasonal_blocks(report, start, end):
             'entry_count': int(season.entry_count or 0),
             'entries': HarvestEntrySerializer(entries, many=True).data,
         }
+        dataset = SeasonDataset.objects.filter(season=season).first()
+        if dataset:
+            summary['source_records'] = {
+                'feeding_days': [row for row in dataset.feeding_days if _valid_source_feed_row(row)],
+                'sampling_rows': dataset.sampling_rows,
+                'all_records': [row for row in dataset.all_records if _valid_source_feed_row(row)],
+                'cost_rows': dataset.cost_rows,
+            }
     else:
         summary['season'] = None
         summary['harvest'] = {'total_kg': 0, 'harvest_count': 0, 'entry_count': 0, 'entries': []}
@@ -441,14 +449,16 @@ def _attach_dataset_feeding(summary):
     existing = summary.get('feeding') if isinstance(summary.get('feeding'), dict) else {}
     db_events = int(existing.get('total_events') or 0)
 
-    # Prefer pond Excel when it has more coverage than IoT feeder logs
+    # Prefer imported pond records when they cover more days than IoT logs.
     if len(feed_days) >= db_events:
+        source_name = ('SeasonDataset' if (summary.get('source_records') or {}).get('feeding_days')
+                       else 'dataset/feedOfSrimpDateAndAmount')
         summary['feeding'] = {
             'total_events': total_events or len(feed_days),
             'by_type': {'pond_record': len(feed_days)},
             'total_kg': total_kg,
             'total_grams': round(total_kg * 1000.0, 1),
-            'source': 'dataset/feedOfSrimpDateAndAmount',
+            'source': source_name,
             'unit': 'kg',
             'logs': [
                 {
@@ -457,7 +467,7 @@ def _attach_dataset_feeding(summary):
                     'feed_type': 'pond_record',
                     'portion_kg': r['feed_kg'],
                     'portion_grams': round(float(r['feed_kg']) * 1000.0, 1),
-                    'notes': f"Daily total from pond feed sheet ({r.get('feed_events') or 5} slots)",
+                    'notes': f"Daily total from pond feed records ({r.get('feed_events') or 5} slots)",
                 }
                 for r in feed_days
             ],
@@ -487,6 +497,12 @@ def _harvest_amount_kg(amount, unit):
     return amt
 
 
+def _valid_source_feed_row(row):
+    flags = str(row.get('quality_flags') or '').split(';')
+    review = str(row.get('review') or '').split(';')
+    return 'date_disagrees_with_doc' not in {flag.strip() for flag in flags + review}
+
+
 def _build_season_daily_rows(start, end, season, weather_by_date):
     """
     Merge:
@@ -500,6 +516,44 @@ def _build_season_daily_rows(start, end, season, weather_by_date):
     # --- Dataset files (primary for historical seasons) ---
     dataset_rows, meta = build_dataset_daily_rows(start_d, end_d)
     by_day = {r['date']: dict(r) for r in dataset_rows}
+
+    # Ponds and Analytics use SeasonDataset. The older file-based dataset may
+    # be absent on the server, so merge the same imported records here too.
+    dataset = SeasonDataset.objects.filter(season=season).first() if season else None
+    if dataset:
+        for feed in dataset.feeding_days:
+            if not _valid_source_feed_row(feed):
+                continue
+            key = str(feed.get('date') or '')
+            try:
+                day = date.fromisoformat(key)
+            except ValueError:
+                continue
+            if not start_d <= day <= end_d:
+                continue
+            base = by_day.setdefault(key, {'date': key})
+            amount = feed.get('total_feed_kg')
+            if amount is not None:
+                base['feed_kg'] = float(amount)
+            base['feed_events'] = sum(
+                feed.get(f'{slot}_kg') is not None
+                for slot in ('06:00', '09:30', '13:00', '16:30', '19:00')
+            )
+        for sample in dataset.sampling_rows:
+            if sample.get('date_status') not in ('accepted', None, ''):
+                continue
+            key = str(sample.get('sample_date') or '')
+            try:
+                day = date.fromisoformat(key)
+            except ValueError:
+                continue
+            if not start_d <= day <= end_d:
+                continue
+            base = by_day.setdefault(key, {'date': key})
+            if sample.get('abw_g') is not None:
+                base['avg_weight_grams'] = float(sample['abw_g'])
+            if sample.get('shrimp_count') is not None:
+                base['shrimp_count'] = int(sample['shrimp_count'])
 
     # --- DB sensors ---
     sensor_buckets = defaultdict(lambda: {
@@ -616,6 +670,7 @@ def _build_season_daily_rows(start, end, season, weather_by_date):
             base.get('feed_kg') is not None,
             base.get('harvest_kg') is not None,
             base.get('shrimp_count') is not None,
+            base.get('avg_weight_grams') is not None,
         ])
         if not has_any:
             continue

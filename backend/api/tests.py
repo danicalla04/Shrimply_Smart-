@@ -105,6 +105,44 @@ class FeedRecommendationSeasonDataTests(APITestCase):
 
 
 class SourceBackedAnalyticsTests(APITestCase):
+    def test_season_report_daily_rows_include_imported_feeding_and_sampling(self):
+        from datetime import date, datetime, time
+        from unittest.mock import patch
+        from django.utils import timezone
+        from .models import Season, SeasonDataset, SensorReading
+        from .views_reports import _build_season_daily_rows
+
+        season = Season.objects.create(name='Batch 16', start_date=date(2026, 9, 18), is_active=True)
+        SeasonDataset.objects.create(
+            season=season, batch_number=16,
+            feeding_days=[
+                {'date': '2026-09-18', 'doc': 1, '06:00_kg': 1, '19:00_kg': 1,
+                 'total_feed_kg': 5},
+                {'date': '2026-09-19', 'doc': 2, 'total_feed_kg': 180,
+                 'quality_flags': 'date_disagrees_with_doc'},
+            ],
+            sampling_rows=[
+                {'sample_date': '2026-09-18', 'date_status': 'accepted', 'abw_g': 12},
+                {'sample_date': '2026-09-20', 'date_status': 'source_date_conflicts_with_doc',
+                 'abw_g': 30},
+            ],
+        )
+        SensorReading.objects.create(
+            timestamp=timezone.make_aware(datetime(2026, 10, 1, 8)),
+            temperature=29, ph=8, turbidity=24, tds=18000,
+        )
+        start = timezone.make_aware(datetime.combine(date(2026, 9, 18), time.min))
+        end = timezone.make_aware(datetime.combine(date(2026, 10, 2), time.max))
+        with patch('api.views_reports.build_dataset_daily_rows', return_value=([], {})):
+            rows = _build_season_daily_rows(start, end, season, {})
+        by_date = {row['date']: row for row in rows}
+        self.assertEqual(by_date['2026-09-18']['feed_kg'], 5)
+        self.assertEqual(by_date['2026-09-18']['feed_events'], 2)
+        self.assertEqual(by_date['2026-09-18']['avg_weight_grams'], 12)
+        self.assertNotIn('2026-09-19', by_date)
+        self.assertNotIn('2026-09-20', by_date)
+        self.assertEqual(by_date['2026-10-01']['avg_temperature'], 29)
+
     def test_active_batch_uses_sensor_history_and_sampling_without_new_growth_rows(self):
         from datetime import datetime, time, timedelta
         from django.utils import timezone

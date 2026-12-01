@@ -284,6 +284,46 @@ export const exportSeasonalExcel = async (report) => {
   ws2['!cols'] = [{ wch: 24 }, { wch: 28 }];
   XLSX.utils.book_append_sheet(wb, ws2, 'Overview');
 
+  const source = summary.source_records || {};
+  const appendSourceSheet = (name, records, columns) => {
+    if (!Array.isArray(records) || !records.length) return;
+    const values = records.map((record) => columns.map(([key]) => {
+      const value = record[key];
+      return cell(Array.isArray(value) ? value.join('; ') : value);
+    }));
+    const sheet = XLSX.utils.aoa_to_sheet([columns.map(([, label]) => label), ...values]);
+    sheet['!cols'] = columns.map(([, label]) => ({ wch: Math.max(14, label.length + 2) }));
+    XLSX.utils.book_append_sheet(wb, sheet, name);
+  };
+  appendSourceSheet('Batch Records', source.all_records, [
+    ['date', 'Date'], ['doc', 'DOC'], ['06:00_kg', '06:00 (kg)'],
+    ['09:30_kg', '09:30 (kg)'], ['13:00_kg', '13:00 (kg)'],
+    ['16:30_kg', '16:30 (kg)'], ['19:00_kg', '19:00 (kg)'],
+    ['total_feed_kg', 'Daily Feed (kg)'], ['ammonia', 'Ammonia'],
+    ['salinity_am', 'Salinity AM'], ['salinity_pm', 'Salinity PM'],
+    ['temperature_am_c', 'Temperature AM (°C)'], ['temperature_pm_c', 'Temperature PM (°C)'],
+    ['ph_am', 'pH AM'], ['ph_pm', 'pH PM'], ['dissolved_oxygen', 'D.O.'],
+    ['alkalinity', 'Alkalinity'], ['abw_g', 'ABW (g)'],
+    ['remarks', 'Remarks'], ['review', 'Review'], ['source_file', 'Source'],
+  ]);
+  appendSourceSheet('Feeding Records', source.feeding_days, [
+    ['date', 'Date'], ['doc', 'DOC'], ['06:00_kg', '06:00 (kg)'],
+    ['09:30_kg', '09:30 (kg)'], ['13:00_kg', '13:00 (kg)'],
+    ['16:30_kg', '16:30 (kg)'], ['19:00_kg', '19:00 (kg)'],
+    ['total_feed_kg', 'Daily Feed (kg)'], ['quality_flags', 'Review'],
+  ]);
+  appendSourceSheet('Shrimp Sampling', source.sampling_rows, [
+    ['sample_date', 'Date'], ['doc', 'DOC'], ['abw_g', 'ABW (g)'],
+    ['adg_g_day', 'ADG (g/day)'], ['biomass_kg', 'Biomass (kg)'],
+    ['total_feed_kg', 'Total Feed (kg)'], ['avg_daily_feed_kg', 'Avg Daily Feed (kg)'],
+    ['date_status', 'Date Status'], ['notes', 'Notes'], ['quality_flags', 'Review'],
+  ]);
+  appendSourceSheet('Production Costs', source.cost_rows, [
+    ['source_date', 'Date'], ['cost_item', 'Item'], ['cost_quantity', 'Quantity'],
+    ['cost_unit_price', 'Unit Price'], ['cost_amount_php', 'Amount (PHP)'],
+    ['source_file', 'Source'],
+  ]);
+
   // Growth forecast sheet (if present on seasonal report)
   const gf = summary.growth_forecast;
   if (gf && Array.isArray(gf.feature_table) && gf.feature_table.length) {
