@@ -138,6 +138,7 @@ export default function GrowthDashboard() {
             <div className="lg:col-span-2">
               <GrowthAnalytics
                 seasonId={selectedSeasonId}
+                seasonName={activeSeason.name}
                 key={refreshTrigger}
               />
             </div>

@@ -4,8 +4,10 @@ import { format, parseISO } from 'date-fns';
 import authService from '../services/auth';
 import { EFFECTIVE_API_BASE } from '../services/apiConfig';
 import { fetchMlFeedRecommendation } from '../services/feeder';
+import { getSeasonSourceRecords } from '../services/seasonBackend';
+import HistoricalRecommendations from './HistoricalRecommendations';
 
-export default function GrowthAnalytics({ seasonId }) {
+export default function GrowthAnalytics({ seasonId, seasonName }) {
   const [growthMetrics, setGrowthMetrics] = useState([]);
   const [predictions, setPredictions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -14,6 +16,9 @@ export default function GrowthAnalytics({ seasonId }) {
   const [feedRec, setFeedRec] = useState(null);
   const [feedRecLoading, setFeedRecLoading] = useState(false);
   const [regenLoading, setRegenLoading] = useState(false);
+  const [historicalSource, setHistoricalSource] = useState(null);
+  const [historicalLoading, setHistoricalLoading] = useState(false);
+  const [historicalError, setHistoricalError] = useState('');
 
   const loadPredictions = async () => {
     const predictionsRes = await authService.apiCall(
@@ -48,6 +53,7 @@ export default function GrowthAnalytics({ seasonId }) {
           : (metricsJson.results || []);
         // oldest → newest for charts
         setGrowthMetrics([...metricsData].reverse());
+        setActiveTab(metricsData.length ? 'metrics' : 'recommendations');
 
         try {
           await loadPredictions();
@@ -65,6 +71,19 @@ export default function GrowthAnalytics({ seasonId }) {
     if (seasonId) {
       fetchData();
     }
+  }, [seasonId]);
+
+  useEffect(() => {
+    let active = true;
+    setHistoricalSource(null);
+    setHistoricalError('');
+    if (!seasonId) return () => { active = false; };
+    setHistoricalLoading(true);
+    getSeasonSourceRecords(seasonId)
+      .then(data => { if (active) setHistoricalSource(data); })
+      .catch(() => { if (active) setHistoricalError('Could not load the imported records for this batch.'); })
+      .finally(() => { if (active) setHistoricalLoading(false); });
+    return () => { active = false; };
   }, [seasonId]);
 
   const regeneratePredictions = async () => {
@@ -91,7 +110,7 @@ export default function GrowthAnalytics({ seasonId }) {
 
   useEffect(() => {
     const loadFeed = async () => {
-      if (!seasonId || activeTab !== 'recommendations') return;
+      if (!seasonId || activeTab !== 'recommendations' || !growthMetrics.length) return;
       setFeedRecLoading(true);
       try {
         const data = await fetchMlFeedRecommendation(seasonId);
@@ -111,14 +130,6 @@ export default function GrowthAnalytics({ seasonId }) {
 
   if (error) {
     return <div className="p-6 text-red-500">{error}</div>;
-  }
-
-  if (!growthMetrics.length) {
-    return (
-      <div className="p-6 bg-slate-50 border border-slate-200 rounded-lg text-slate-500">
-        No manually entered daily growth metrics yet. The imported historical graphs are shown above.
-      </div>
-    );
   }
 
   // Prepare chart data
@@ -296,6 +307,11 @@ export default function GrowthAnalytics({ seasonId }) {
     feed: normalizeCard(recCards?.feed, liveFallback.feed, 'Feed'),
     growth: normalizeCard(recCards?.growth, liveFallback.growth, 'Growth'),
   };
+  const hasHistoricalRecords = Boolean(
+    historicalSource?.feeding_days?.length ||
+    historicalSource?.sampling_rows?.length ||
+    historicalSource?.water_days?.length
+  );
 
   const cardStyle = (type) => {
     if (type === 'critical') return 'border-red-200 bg-red-50 text-red-900';
@@ -342,6 +358,12 @@ export default function GrowthAnalytics({ seasonId }) {
         </div>
       </div>
 
+      {!growthMetrics.length && (
+        <div className="rounded-lg border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-950">
+          No manually entered daily growth metrics yet. The Recommendations tab uses the imported batch records shown above.
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 mb-3">
         <button
@@ -369,7 +391,11 @@ export default function GrowthAnalytics({ seasonId }) {
 
       {/* Growth Metrics Tab */}
       {activeTab === 'metrics' && (
-        <div className="space-y-4">
+        !growthMetrics.length ? (
+          <div className="rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-600">
+            Growth Metrics charts will appear after daily growth measurements are saved. The imported batch graphs remain available above.
+          </div>
+        ) : <div className="space-y-4">
           <div className="bg-white p-4 rounded-lg shadow">
             <h3 className="font-semibold mb-4">Weight Progression</h3>
             <ResponsiveContainer width="100%" height={300}>
@@ -516,7 +542,22 @@ export default function GrowthAnalytics({ seasonId }) {
 
       {/* Recommendations Tab */}
       {activeTab === 'recommendations' && (
-        <div className="space-y-4">
+        !growthMetrics.length ? (
+          <HistoricalRecommendations
+            source={historicalSource}
+            loading={historicalLoading}
+            error={historicalError}
+            seasonName={seasonName}
+          />
+        ) : <div className="space-y-4">
+          {(historicalLoading || hasHistoricalRecords) && (
+            <HistoricalRecommendations
+              source={historicalSource}
+              loading={historicalLoading}
+              error={historicalError}
+              seasonName={seasonName}
+            />
+          )}
           <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
             <p className="font-semibold mb-1">What should I do today?</p>
             <ol className="list-decimal ml-5 space-y-1 text-blue-900/90">
