@@ -6,6 +6,7 @@ import { EFFECTIVE_API_BASE } from '../services/apiConfig';
 import { fetchMlFeedRecommendation } from '../services/feeder';
 import { getSeasonSourceRecords } from '../services/seasonBackend';
 import HistoricalRecommendations from './HistoricalRecommendations';
+import { getSensorReadings } from '../services/sensors';
 
 export default function GrowthAnalytics({ seasonId, seasonName }) {
   const [growthMetrics, setGrowthMetrics] = useState([]);
@@ -19,6 +20,7 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
   const [historicalSource, setHistoricalSource] = useState(null);
   const [historicalLoading, setHistoricalLoading] = useState(false);
   const [historicalError, setHistoricalError] = useState('');
+  const [lastSensorReading, setLastSensorReading] = useState(null);
 
   const loadPredictions = async () => {
     const predictionsRes = await authService.apiCall(
@@ -71,6 +73,13 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
     if (seasonId) {
       fetchData();
     }
+  }, [seasonId]);
+
+  useEffect(() => {
+    let active = true;
+    getSensorReadings(null, 1, 1, null)
+      .then(data => { if (active) setLastSensorReading(data.results?.[0] || null); });
+    return () => { active = false; };
   }, [seasonId]);
 
   useEffect(() => {
@@ -310,7 +319,8 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
   const hasHistoricalRecords = Boolean(
     historicalSource?.feeding_days?.length ||
     historicalSource?.sampling_rows?.length ||
-    historicalSource?.water_days?.length
+    historicalSource?.water_days?.length ||
+    lastSensorReading?.timestamp
   );
 
   const cardStyle = (type) => {
@@ -545,6 +555,7 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
         !growthMetrics.length ? (
           <HistoricalRecommendations
             source={historicalSource}
+            lastSensorReading={lastSensorReading}
             loading={historicalLoading}
             error={historicalError}
             seasonName={seasonName}
@@ -553,6 +564,7 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
           {(historicalLoading || hasHistoricalRecords) && (
             <HistoricalRecommendations
               source={historicalSource}
+              lastSensorReading={lastSensorReading}
               loading={historicalLoading}
               error={historicalError}
               seasonName={seasonName}

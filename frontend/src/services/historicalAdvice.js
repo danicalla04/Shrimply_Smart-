@@ -7,7 +7,7 @@ const numberOrNull = (value) => {
 const average = (values) => values.reduce((sum, value) => sum + value, 0) / values.length
 const formatted = (value, digits = 2) => value.toLocaleString('en-PH', { maximumFractionDigits: digits })
 
-export function buildHistoricalAdvice(source) {
+export function buildHistoricalAdvice(source, lastSensorReading = null) {
   const feeding = (source?.feeding_days || [])
     .map(row => ({ date: row.date, kg: numberOrNull(row.total_feed_kg) }))
     .filter(row => row.date && row.kg !== null && row.kg >= 0)
@@ -19,6 +19,7 @@ export function buildHistoricalAdvice(source) {
       doc: numberOrNull(row.doc),
       abw: numberOrNull(row.abw_g),
       adg: numberOrNull(row.adg_g_day),
+      stock: numberOrNull(row.stocked_pcs),
       dateStatus: row.date_status,
     }))
     .filter(row => row.abw !== null && row.abw > 0 && row.abw <= 50)
@@ -34,6 +35,23 @@ export function buildHistoricalAdvice(source) {
   const recentFeed = feeding.slice(-7)
   const earlierFeed = feeding.slice(-14, -7)
   const cards = []
+
+  if (lastSensorReading?.timestamp) {
+    const readings = [
+      ['temperature', lastSensorReading.temperature, '°C'],
+      ['pH', lastSensorReading.ph, ''],
+      ['turbidity', lastSensorReading.turbidity, ' NTU'],
+      ['TDS', lastSensorReading.tds, ' ppm'],
+    ].map(([label, value, unit]) => [label, numberOrNull(value), unit])
+      .filter(([, value]) => value !== null)
+    if (readings.length) {
+      cards.push({
+        title: 'Review the latest saved sensor reading',
+        detail: `The latest saved pond reading was recorded ${new Date(lastSensorReading.timestamp).toLocaleString('en-PH')}: ${readings.map(([label, value, unit]) => `${label} ${formatted(value)}${unit}`).join(', ')}.`,
+        action: 'This is the last stored reading, not necessarily a live measurement. Check its time and compare it with the normal ranges in Water Quality before taking action.',
+      })
+    }
+  }
 
   if (recentFeed.length) {
     const recentAverage = average(recentFeed.map(row => row.kg))
@@ -57,7 +75,7 @@ export function buildHistoricalAdvice(source) {
       : ''
     cards.push({
       title: 'Compare shrimp sampling results',
-      detail: `The latest valid recorded average body weight is ${formatted(latestSample.abw)} g${latestSample.doc !== null ? ` at DOC ${formatted(latestSample.doc, 0)}` : ''}.${prior}${dateNote}`,
+      detail: `The latest valid recorded average body weight is ${formatted(latestSample.abw)} g${latestSample.doc !== null ? ` at DOC ${formatted(latestSample.doc, 0)}` : ''}${latestSample.stock !== null ? `, with ${formatted(latestSample.stock, 0)} shrimp in the source record` : ''}.${prior}${dateNote}`,
       action: 'Use the sequence of valid samples to review growth. Take a new measurement before making a decision for the current pond; this historical sample is not a live measurement.',
     })
   }

@@ -1,16 +1,16 @@
 import { useMemo } from 'react'
 import { buildHistoricalAdvice } from '../services/historicalAdvice'
 
-export default function HistoricalRecommendations({ source, loading, error, seasonName }) {
-  const advice = useMemo(() => buildHistoricalAdvice(source), [source])
+export default function HistoricalRecommendations({ source, lastSensorReading, loading, error, seasonName }) {
+  const advice = useMemo(() => buildHistoricalAdvice(source, lastSensorReading), [source, lastSensorReading])
 
   return (
     <section className="space-y-4" aria-label="Historical recommendations">
       <div className="rounded-xl border border-cyan-300/30 bg-slate-900/70 p-5 text-slate-100">
         <h3 className="text-xl font-bold">Recommendations from previous records</h3>
         <p className="mt-2 text-sm text-cyan-100/80">
-          These observations use the imported records for {seasonName || 'the selected batch'}.
-          They describe past feeding, sampling, and water readings; they do not set today&apos;s feeder schedule or claim to describe the pond right now.
+          These observations use the imported records for {seasonName || 'the selected batch'} and the latest saved pond sensor reading, when available.
+          They show the recorded values and timestamps; they do not set today&apos;s feeder schedule or assume an old reading is live.
         </p>
         {!loading && !error && (
           <p className="mt-3 text-xs text-cyan-200/80">
