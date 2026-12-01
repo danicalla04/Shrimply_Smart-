@@ -210,7 +210,7 @@ export default function WaterQuality() {
           const reading = classifySensor(g.key, g.value, thresholds)
           return (
             <div key={g.key} className="card gauge-card">
-              <GaugeRing value={g.value} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={level} />
+              <GaugeRing value={g.value} min={thresholds[g.key]?.min} max={thresholds[g.key]?.max} unit={g.unit} tone={!sensorOnline && g.value !== null ? 'normal' : level} />
               <h3>{g.title}</h3>
               <span className={`tone-chip ${level}`}>
                 {level === 'offline' ? g.value === null ? 'Sensor disconnected' : 'Last recorded · sensor offline' : `${t(reading.labelKey)} - ${t(reading.verdictKey)}`}
