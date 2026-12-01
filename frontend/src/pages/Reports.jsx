@@ -80,14 +80,6 @@ const Reports = () => {
   const [loading, setLoading] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [sensorData, setSensorData] = useState([])
-  const [currentPage, setCurrentPage] = useState(1)
-  const [sensorTotalCount, setSensorTotalCount] = useState(0)
-  const [dateSearch, setDateSearch] = useState('')
-  // How many historical rows to show per page (admin-selectable; default 5)
-  const [itemsPerPage, setItemsPerPage] = useState(5)
-  const [customPageSizeInput, setCustomPageSizeInput] = useState('5')
-  // Fetch chart/table sensor history for the last N days (no preset buttons)
-  const HISTORY_DAYS = 30
 
   // Active report (last generated / viewed)
   const [activeReport, setActiveReport] = useState(null)
@@ -118,7 +110,6 @@ const Reports = () => {
 
   // Chart data & stats from raw sensor
   const [chartData, setChartData] = useState({
-    temperature: { labels: [], data: [] },
     ph: { labels: [], data: [] },
     turbidity: { labels: [], data: [] },
     tds: { labels: [], data: [] },
@@ -131,7 +122,7 @@ const Reports = () => {
   })
 
   /* ── init ──────────────────────────────────────────────────── */
-  useEffect(() => { setCurrentPage(1); fetchData(1) }, [itemsPerPage])
+  useEffect(() => { fetchData() }, [])
   useEffect(() => { loadReportHistory(1); loadDefaultEmail(); loadSeasons() }, [])
 
   const loadDefaultEmail = async () => {
@@ -164,26 +155,18 @@ const Reports = () => {
     } catch (err) { console.error('Failed to load report history', err) }
   }
 
-  /* ── fetch sensor data (server-side paginated) ─────────────── */
-  const fetchData = async (page = currentPage) => {
+  /* ── fetch sensor data for report charts and summary cards ── */
+  const fetchData = async () => {
     setLoading(true)
     try {
-      // Table page (admin-selected row count) + wider pull for 12–12 averages/charts
-      const [tableResp, statsResp] = await Promise.all([
-        getSensorReadings(HISTORY_DAYS, page, itemsPerPage),
-        getSensorReadings(2, 1, 500),
-      ])
-      const readings = Array.isArray(tableResp.results) ? tableResp.results : []
-      const statsReadings = Array.isArray(statsResp.results) ? statsResp.results : readings
-      setSensorData(readings)
-      setSensorTotalCount(tableResp.count || 0)
-      setCurrentPage(page)
+      const statsResp = await getSensorReadings(2, 1, 500)
+      const statsReadings = Array.isArray(statsResp.results) ? statsResp.results : []
+      setSensorData(statsReadings)
       if (statsReadings.length) {
         processChartData(statsReadings)
         calculateStats(statsReadings)
       } else {
         setChartData({
-          temperature: { labels: [], data: [] },
           ph: { labels: [], data: [] },
           turbidity: { labels: [], data: [] },
           tds: { labels: [], data: [] },
@@ -193,18 +176,10 @@ const Reports = () => {
     finally { setLoading(false) }
   }
 
-  const applyCustomPageSize = () => {
-    const n = Math.max(1, Math.min(200, parseInt(customPageSizeInput, 10) || 5))
-    setCustomPageSizeInput(String(n))
-    setItemsPerPage(n)
-    setCurrentPage(1)
-  }
-
   const processChartData = (readings) => {
     const subset = readings.slice(0, 20).reverse()
     const labels = subset.map(r => new Date(r.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))
     setChartData({
-      temperature: { labels, data: subset.map(r => parseFloat(r.temperature) || 0) },
       ph: { labels, data: subset.map(r => parseFloat(r.ph) || 0) },
       turbidity: { labels, data: subset.map(r => parseFloat(r.turbidity) || 0) },
       tds: { labels, data: subset.map(r => parseFloat(r.tds) || 0) },
@@ -554,7 +529,7 @@ const Reports = () => {
 
   /* ── line chart configs ────────────────────────────────────── */
   const makeLineDataset = (label, data, color) => ({
-    labels: chartData.temperature.labels,
+    labels: chartData.ph.labels,
     datasets: [{
       label,
       data,
@@ -568,7 +543,6 @@ const Reports = () => {
       pointBackgroundColor: color,
     }],
   })
-  const temperatureData = makeLineDataset('Temperature (°C)', chartData.temperature.data, 'rgb(239,68,68)')
   const phData = makeLineDataset('pH Level', chartData.ph.data, 'rgb(34,197,94)')
   const turbidityData = makeLineDataset('Turbidity (NTU)', chartData.turbidity.data, 'rgb(14,165,233)')
   const tdsData = makeLineDataset('TDS/EC (ppm)', chartData.tds.data, 'rgb(249,115,22)')
@@ -582,39 +556,9 @@ const Reports = () => {
     },
     elements: { point: { radius: 3, hoverRadius: 5 }, line: { tension: 0.3 } },
   }
-  const temperatureOptions = { ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, min: 25, max: 35 } } }
   const phOptions = { ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, min: 5, max: 9 } } }
   const turbidityOptions = { ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, min: 0, max: 5 } } }
   const tdsOptions = { ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, beginAtZero: false } } }
-
-  /* ── table helpers ─────────────────────────────────────────── */
-  const allHistoricalData = sensorData.map(reading => {
-    const dt = new Date(reading.timestamp)
-    return {
-      date: dt.toLocaleDateString(), time: dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      rawDate: dt, temperature: parseFloat(reading.temperature).toFixed(1),
-      ph: parseFloat(reading.ph).toFixed(1), turb: parseFloat(reading.turbidity).toFixed(1),
-      tds: Math.round(parseFloat(reading.tds)), status: getStatusFromReading(reading),
-    }
-  })
-  // Server-side pagination: sensorData is already the current page.
-  // Client-side date filter applies on top of what we have.
-  const filteredData = dateSearch
-    ? allHistoricalData.filter(row => { const sd = new Date(dateSearch); return row.rawDate.getFullYear() === sd.getFullYear() && row.rawDate.getMonth() === sd.getMonth() && row.rawDate.getDate() === sd.getDate() })
-    : allHistoricalData
-  const sensorTotalPages = Math.ceil(sensorTotalCount / itemsPerPage) || 1
-  // When date search is active we show filtered results directly (within the current server page)
-  const historicalData = filteredData
-
-  function getStatusFromReading(reading) {
-    const temp = parseFloat(reading.temperature), ph = parseFloat(reading.ph), turb = parseFloat(reading.turbidity)
-    const tempOk = temp >= 28 && temp <= 32, phOk = ph >= 7.0 && ph <= 8.5, turbOk = turb >= 0.5 && turb <= 3.0
-    if (tempOk && phOk && turbOk) return 'Excellent'
-    if (tempOk && phOk) return 'Good'
-    if (!tempOk || !phOk || turb > 4.0) return 'Warning'
-    return 'Critical'
-  }
-  const getStatusColor = (s) => ({ Excellent: 'text-green-700 bg-green-100', Good: 'text-blue-700 bg-blue-100', Warning: 'text-yellow-700 bg-yellow-100', Critical: 'text-red-700 bg-red-100' }[s] || 'text-slate-600 bg-slate-100')
 
   const insightColor = (type) => ({ critical: 'border-red-400 bg-red-50 text-red-700', warning: 'border-yellow-400 bg-yellow-50 text-yellow-700', info: 'border-blue-400 bg-blue-50 text-blue-700' }[type] || 'border-slate-400 bg-slate-50 text-slate-700')
   const insightIcon = (type) => ({ critical: '🔴', warning: '🟡', info: '🔵' }[type] || 'ℹ️')
@@ -732,10 +676,6 @@ const Reports = () => {
 
       {/* ═══ Section C: Charts ═══ */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('temperatureTrend')}</h3>
-          <div className="h-64"><Line data={temperatureData} options={temperatureOptions} /></div>
-        </div>
         <div className="card">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('phLevelTrend')}</h3>
           <div className="h-64"><Line data={phData} options={phOptions} /></div>
@@ -1089,103 +1029,6 @@ const Reports = () => {
           </div>
         </div>
       )}
-
-      {/* ═══ Section E: Sensor Data Table ═══ */}
-      <div className="glass-card p-6 rounded-2xl">
-        <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-          <h3 className="text-lg font-semibold text-slate-800">{t('historicalReadings')}</h3>
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-slate-600 whitespace-nowrap">Show</label>
-              <input
-                type="number"
-                min={1}
-                max={200}
-                value={customPageSizeInput}
-                onChange={(e) => setCustomPageSizeInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') applyCustomPageSize() }}
-                className="input-field text-sm px-3 py-2 rounded-xl w-20"
-                title="How many readings to show per page"
-              />
-              <button
-                type="button"
-                onClick={applyCustomPageSize}
-                className="px-3 py-2 text-sm bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl"
-              >
-                Apply
-              </button>
-              <span className="text-xs text-slate-500">rows</span>
-            </div>
-            <DatePickerField
-              value={dateSearch}
-              onChange={(e) => { setDateSearch(e.target.value); setCurrentPage(1) }}
-            />
-            {dateSearch && (
-              <button onClick={() => { setDateSearch(''); setCurrentPage(1) }} className="px-3 py-2 text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors">
-                {t('clear')}
-              </button>
-            )}
-            <span className="text-sm text-slate-500">
-              {dateSearch ? `${filteredData.length} ${filteredData.length === 1 ? t('reading') : t('readings')} ${t('found')}` : `${sensorTotalCount} ${t('readings')} ${t('total')}`}
-            </span>
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-full">
-            <thead>
-              <tr className="border-b border-slate-200">
-                <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Date</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">{t('temperature')} (°C)</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">{t('phLevel')}</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Turbidity (NTU)</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">TDS (ppm)</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">{t('status')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {historicalData.length === 0 ? (
-                <tr><td colSpan="6" className="px-4 py-8 text-center text-slate-500">{dateSearch ? t('noReadingsFound') : t('noReadingsAvailable')}</td></tr>
-              ) : historicalData.map((row, index) => (
-                <tr key={index} className="reports-history-row">
-                  <td className="px-4 py-3 text-sm text-slate-700"><div>{row.date}</div><div className="text-xs text-slate-500">{row.time}</div></td>
-                  <td className="px-4 py-3 text-sm text-slate-700">{row.temperature}</td>
-                  <td className="px-4 py-3 text-sm text-slate-700">{row.ph}</td>
-                  <td className="px-4 py-3 text-sm text-slate-700">{row.turb}</td>
-                  <td className="px-4 py-3 text-sm text-slate-700">{row.tds}</td>
-                  <td className="px-4 py-3"><span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(row.status)}`}>{row.status}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination */}
-        {sensorTotalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-slate-200 px-4 py-4 mt-2">
-            <div className="text-sm text-slate-600">
-              {t('showing')} {((currentPage - 1) * itemsPerPage) + 1}–{Math.min(currentPage * itemsPerPage, sensorTotalCount)} {t('of')} {sensorTotalCount} {t('readings')}
-            </div>
-            <div className="flex items-center space-x-1">
-              <button onClick={() => fetchData(1)} disabled={currentPage === 1}
-                className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">««</button>
-              <button onClick={() => fetchData(Math.max(currentPage - 1, 1))} disabled={currentPage === 1}
-                className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">‹</button>
-              {Array.from({ length: sensorTotalPages }, (_, i) => i + 1)
-                .filter(page => { if (sensorTotalPages <= 7) return true; if (page === 1 || page === sensorTotalPages) return true; return Math.abs(page - currentPage) <= 1 })
-                .reduce((acc, page, idx, arr) => { if (idx > 0 && page - arr[idx - 1] > 1) acc.push('...'); acc.push(page); return acc }, [])
-                .map((page, idx) => page === '...'
-                  ? <span key={`e-${idx}`} className="px-2 py-1.5 text-sm text-slate-400">…</span>
-                  : <button key={page} onClick={() => fetchData(page)}
-                    className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${currentPage === page ? 'bg-cyan-600 text-white border-cyan-600' : 'border-slate-300 text-slate-600 hover:bg-slate-100'}`}>{page}</button>
-                )}
-              <button onClick={() => fetchData(Math.min(currentPage + 1, sensorTotalPages))} disabled={currentPage === sensorTotalPages}
-                className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">›</button>
-              <button onClick={() => fetchData(sensorTotalPages)} disabled={currentPage === sensorTotalPages}
-                className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">»»</button>
-            </div>
-          </div>
-        )}
-      </div>
 
       {/* ═══ Section F: Report History ═══ */}
       <div className="glass-card p-6 rounded-2xl">
