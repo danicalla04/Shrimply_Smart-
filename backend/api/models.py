@@ -356,7 +356,7 @@ class Feeder(models.Model):
 
         elif self.schedule_type == 'daily':
             if not self.daily_schedule:
-                return now + timezone.timedelta(hours=1)  # Default fallback
+                return None
 
             local_now = timezone.localtime(now)
             today = local_now.date()

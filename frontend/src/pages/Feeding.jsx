@@ -910,7 +910,7 @@ export default function Feeding() {
               <span className="text-2xl">⏰</span>
             </div>
             <div className="text-right">
-              <div className="text-3xl font-bold text-slate-800">{state.status === 'scheduled' ? t('active') : state.status === 'due' ? t('due') : t('manual')}</div>
+              <div className="text-3xl font-bold text-slate-800">{state.status === 'scheduled' ? t('active') : state.status === 'due' ? t('due') : state.status === 'unscheduled' ? 'No schedule' : t('manual')}</div>
               <div className="text-sm text-slate-500">{t('mode')}</div>
             </div>
           </div>
@@ -1112,7 +1112,7 @@ export default function Feeding() {
                       <div>
                         <div className="text-sm font-semibold opacity-90 mb-1">{feedOverdue ? 'Feed overdue since' : t('nextFeed')}</div>
                         <div className="text-lg font-bold">
-                          {nextFeedAt ? nextFeedAt.toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' }) : t('calculating')}
+                          {nextFeedAt ? nextFeedAt.toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' }) : t('noScheduleSet')}
                         </div>
                       </div>
                       <div className="text-2xl">⏰</div>

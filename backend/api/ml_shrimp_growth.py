@@ -677,7 +677,7 @@ def _build_action_recommendation_cards(
     }
 
 
-def generate_growth_predictions(season, days_ahead=30):
+def generate_growth_predictions(season, days_ahead=30, latest_metric=None):
     """
     Generate growth predictions for a season.
 
@@ -688,7 +688,7 @@ def generate_growth_predictions(season, days_ahead=30):
     import json
     from .models import GrowthPrediction
 
-    latest_metric = season.growth_metrics.order_by('-date').first()
+    latest_metric = latest_metric or season.growth_metrics.order_by('-date').first()
     if not latest_metric:
         logger.warning(f'No growth metrics found for season {season.id}')
         return []
@@ -698,7 +698,10 @@ def generate_growth_predictions(season, days_ahead=30):
 
     current_weight = latest_metric.avg_weight_grams or 0
     current_count = latest_metric.shrimp_count or 1
-    current_date = latest_metric.date
+    # A sampling workbook may end before today. Forecast future days from the
+    # latest measured weight without presenting past dates as future forecasts.
+    from django.utils import timezone
+    current_date = max(latest_metric.date, timezone.localdate())
 
     growth_rate = 0.15
     model_version = 'fallback-linear-1.0'

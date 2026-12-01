@@ -1120,9 +1120,10 @@ class FeederViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         # Return the first feeder or create one if none exists
-        if not self.queryset.exists():
+        queryset = Feeder.objects.all()
+        if not queryset.exists():
             Feeder.objects.create()
-        return self.queryset
+        return Feeder.objects.all()
 
     def list(self, request, *args, **kwargs):
         for feeder in self.get_queryset():
@@ -1135,7 +1136,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     def feed_once(self, request):
         """Manually trigger a feeding"""
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
 
@@ -1181,7 +1182,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     def dummy_feed(self, request):
         """Dummy servo button. 30 seconds on equals 1 kg. Does not move hardware."""
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
 
@@ -1215,7 +1216,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     def refill(self, request):
         """Refill the feeder to max capacity"""
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
             else:
@@ -1234,7 +1235,7 @@ class FeederViewSet(viewsets.ModelViewSet):
         """Toggle auto feeding on/off"""
         enabled = request.data.get('enabled', False)
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
 
@@ -1258,7 +1259,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     def update_settings(self, request):
         """Update feeder settings"""
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
 
@@ -1335,7 +1336,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     def process_auto_feed(self, request):
         """Process a due auto feed with the same lock used by the server task."""
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
             process_due_feeder(feeder.pk)
@@ -1349,7 +1350,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     def feeding_history(self, request):
         """Get feeding history logs"""
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 return Response({'logs': []})
 
@@ -1422,7 +1423,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def dispense_summary(self, request):
         """Combine imported daily batch records with feeder and manual entries."""
-        feeder = self.queryset.first()
+        feeder = self.get_queryset().first()
         season_id = request.GET.get('season_id')
         season = (Season.objects.filter(pk=season_id).first() if season_id
                   else Season.objects.filter(is_active=True).first())
@@ -1486,7 +1487,7 @@ class FeederViewSet(viewsets.ModelViewSet):
     def smart_recommendations(self, request):
         """Get smart feeding recommendations based on conditions"""
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder or not feeder.smart_optimization:
                 return Response({'recommendations': []})
 
@@ -1569,7 +1570,7 @@ class FeederViewSet(viewsets.ModelViewSet):
         Returns adjusted portion in grams with breakdown.
         """
         try:
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
             
@@ -1774,7 +1775,7 @@ class FeederViewSet(viewsets.ModelViewSet):
         try:
             from django.utils import timezone as dj_tz
 
-            feeder = self.queryset.first()
+            feeder = self.get_queryset().first()
             if not feeder:
                 feeder = Feeder.objects.create()
 
@@ -2947,9 +2948,11 @@ class SeasonViewSet(viewsets.ModelViewSet):
         """Historical feeding and sampling rows imported for this season."""
         season = self.get_object()
         dataset = SeasonDataset.objects.filter(season=season).first()
+        from .season_analytics import sensor_water_days
+        sensor_days = sensor_water_days(season) if season.is_active else []
         if dataset is None:
             return Response({'batch_number': None, 'feeding_days': [], 'sampling_rows': [],
-                             'all_records': [], 'archived_records': [], 'water_days': [], 'cost_rows': [],
+                             'all_records': [], 'archived_records': [], 'water_days': sensor_days, 'cost_rows': [],
                              'message': 'No imported source records are linked to this season.'})
         # Keep disputed source rows in the database for audit, but omit the
         # feed records whose calendar dates conflict with their DOC values.
@@ -2958,13 +2961,13 @@ class SeasonViewSet(viewsets.ModelViewSet):
             'batch_number': dataset.batch_number,
             'feeding_source': dataset.feeding_source,
             'sampling_source': dataset.sampling_source,
-            'water_source': dataset.water_source,
             'cost_source': dataset.cost_source,
             'feeding_days': [row for row in dataset.feeding_days if _valid_batch_feed_row(row)],
             'sampling_rows': dataset.sampling_rows,
             'all_records': [row for row in dataset.all_records if _valid_batch_feed_row(row)],
             'archived_records': dataset.archived_records,
-            'water_days': dataset.water_days,
+            'water_days': sensor_days or dataset.water_days,
+            'water_source': 'SensorReading' if sensor_days else dataset.water_source,
             'cost_rows': dataset.cost_rows,
         })
 
@@ -3300,7 +3303,13 @@ class SeasonViewSet(viewsets.ModelViewSet):
     def growth_metrics(self, request, pk=None):
         """Get all daily growth metrics for this season."""
         season = self.get_object()
-        metrics = season.growth_metrics.all().order_by('-date')
+        from .season_analytics import source_growth_metrics
+        saved = list(season.growth_metrics.all())
+        saved_dates = {metric.date for metric in saved}
+        metrics = sorted(
+            saved + [metric for metric in source_growth_metrics(season) if metric.date not in saved_dates],
+            key=lambda metric: metric.date, reverse=True,
+        )
         paginator = PageNumberPagination()
         paginated = paginator.paginate_queryset(metrics, request)
         if paginated is not None:
@@ -3501,6 +3510,21 @@ class SeasonViewSet(viewsets.ModelViewSet):
         """Get all growth predictions for this season."""
         season = self.get_object()
         predictions = season.growth_predictions.filter(is_active=True).order_by('forecast_date')
+        if season.is_active and not predictions.exists() and not season.growth_metrics.exists():
+            from django.core.cache import cache
+            from .season_analytics import source_growth_metrics
+            from .ml_shrimp_growth import generate_growth_predictions
+            source_metrics = source_growth_metrics(season)
+            if not source_metrics:
+                return Response([])
+            latest = source_metrics[-1]
+            cache_key = f'source-growth-forecast:{season.pk}:{latest.date}:{latest.avg_weight_grams}:{latest.shrimp_count}:{timezone.localdate()}'
+            cached = cache.get(cache_key)
+            if cached is None:
+                generated = generate_growth_predictions(season, days_ahead=30, latest_metric=latest)
+                cached = GrowthPredictionSerializer(generated, many=True).data
+                cache.set(cache_key, cached, 600)
+            return Response(cached)
         paginator = PageNumberPagination()
         paginated = paginator.paginate_queryset(predictions, request)
         if paginated is not None:
@@ -3516,6 +3540,15 @@ class SeasonViewSet(viewsets.ModelViewSet):
         season = self.get_object()
         try:
             from .ml_shrimp_growth import generate_growth_predictions
+            if season.is_active and not season.growth_metrics.exists():
+                from .season_analytics import source_growth_metrics
+                source_metrics = source_growth_metrics(season)
+                active = generate_growth_predictions(season, days_ahead=30, latest_metric=source_metrics[-1]) if source_metrics else []
+                return Response({
+                    'count': len(active),
+                    'model_version': active[0].model_version if active else None,
+                    'predictions': GrowthPredictionSerializer(active[:10], many=True).data,
+                })
             from django.db import transaction
             with transaction.atomic():
                 season.growth_predictions.filter(is_active=True).update(is_active=False)

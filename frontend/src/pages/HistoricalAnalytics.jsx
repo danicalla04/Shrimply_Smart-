@@ -7,6 +7,8 @@ import { getSeasonSourceRecords } from '../services/seasonBackend'
 const WATER_METRICS = [
   { id: 'ph', label: 'pH', fields: ['ph_am', 'ph_pm'], unit: '' },
   { id: 'temperature', label: 'Temperature', fields: ['temperature_am_c', 'temperature_pm_c'], unit: '°C' },
+  { id: 'turbidity', label: 'Turbidity', fields: ['turbidity_am_ntu', 'turbidity_pm_ntu'], unit: 'NTU' },
+  { id: 'tds', label: 'TDS / EC', fields: ['tds_am_ppm', 'tds_pm_ppm'], unit: 'ppm' },
   { id: 'salinity', label: 'Salinity', fields: ['salinity_am', 'salinity_pm'], unit: 'ppt' },
   { id: 'ammonia', label: 'Ammonia', fields: ['ammonia'], unit: '' },
   { id: 'oxygen', label: 'Dissolved oxygen', fields: ['dissolved_oxygen'], unit: 'mg/L' },
@@ -84,7 +86,7 @@ export default function HistoricalAnalytics({ seasonId, seasons }) {
       first: numberOrNull(row[waterMetric.fields[0]]),
       second: waterMetric.fields[1] ? numberOrNull(row[waterMetric.fields[1]]) : null,
     }))
-    .filter(row => row.date && (row.first !== null || row.second !== null))
+    .filter(row => row.date)
     .sort((a, b) => a.date.localeCompare(b.date)), [source, waterMetricId])
 
   const byBatch = useMemo(() => [...seasons]
@@ -119,7 +121,7 @@ export default function HistoricalAnalytics({ seasonId, seasons }) {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Water parameters" description="Recorded measurements; select one parameter to keep its scale readable" empty={loading ? 'Loading water records…' : source?.water_days?.length ? '' : 'No water readings for this batch.'}>
+        <ChartCard title="Water parameters" description={source?.water_source === 'SensorReading' ? 'Water Quality readings averaged by day and AM/PM; missing days stay blank' : 'Recorded measurements; select one parameter to keep its scale readable'} empty={loading ? 'Loading water records…' : source?.water_days?.length ? '' : 'No water readings for this batch.'}>
           <div className="mb-3">
             <label className="text-xs text-slate-300 mr-2" htmlFor="historical-water-metric">Parameter</label>
             <select id="historical-water-metric" value={waterMetricId} onChange={event => setWaterMetricId(event.target.value)} className="rounded-lg bg-slate-900 border border-cyan-900 text-slate-100 px-3 py-1 text-sm">

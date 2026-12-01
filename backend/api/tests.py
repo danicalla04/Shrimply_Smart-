@@ -19,6 +19,57 @@ class SensorCalibrationFormulaTests(APITestCase):
         self.assertIsNone(apply_calibration_value('tds', None, calibration))
 
 
+class SourceBackedAnalyticsTests(APITestCase):
+    def test_active_batch_uses_sensor_history_and_sampling_without_new_growth_rows(self):
+        from datetime import datetime, time, timedelta
+        from django.utils import timezone
+        from .models import DailyGrowthMetric, Season, SeasonDataset, SensorReading, GrowthPrediction
+
+        today = timezone.localdate()
+        start = today - timedelta(days=8)
+        sample = today - timedelta(days=2)
+        season = Season.objects.create(
+            name='Batch 16', start_date=start, is_active=True,
+            initial_shrimp_quantity=1000, current_shrimp_quantity=700,
+            average_shrimp_weight_grams=12,
+        )
+        SeasonDataset.objects.create(season=season, batch_number=16, sampling_rows=[
+            {'sample_date': sample.isoformat(), 'date_status': 'accepted',
+             'abw_g': 12, 'adg_g_day': 0.3, 'survival_pct': 80},
+            {'sample_date': (today - timedelta(days=1)).isoformat(),
+             'date_status': 'source_date_conflicts_with_doc', 'abw_g': 25,
+             'survival_pct': 90},
+        ])
+        sensor_day = today - timedelta(days=5)
+        SensorReading.objects.create(
+            timestamp=timezone.make_aware(datetime.combine(sensor_day, time(8))),
+            temperature=28, ph=7.5, turbidity=12, tds=800,
+        )
+        self.client.force_authenticate(User.objects.create_user('analytics_admin', is_staff=True))
+
+        source = self.client.get(f'/api/seasons/{season.pk}/source_records/')
+        self.assertEqual(source.status_code, 200)
+        days = {row['date']: row for row in source.data['water_days']}
+        self.assertEqual(days[sensor_day.isoformat()]['ph_am'], 7.5)
+        self.assertEqual(days[sensor_day.isoformat()]['tds_am_ppm'], 800)
+        self.assertIsNone(days[(sensor_day + timedelta(days=1)).isoformat()]['ph_am'])
+
+        metrics = self.client.get(f'/api/seasons/{season.pk}/growth_metrics/')
+        self.assertEqual(metrics.status_code, 200)
+        metric_rows = metrics.data.get('results', []) if isinstance(metrics.data, dict) else metrics.data
+        self.assertEqual(len(metric_rows), 1)
+        self.assertEqual(metric_rows[0]['avg_weight_grams'], 12)
+        self.assertEqual(metric_rows[0]['shrimp_count'], 700)
+        self.assertFalse(DailyGrowthMetric.objects.filter(season=season).exists())
+
+        predictions = self.client.get(f'/api/seasons/{season.pk}/growth_predictions/')
+        self.assertEqual(predictions.status_code, 200)
+        prediction_rows = predictions.data.get('results', []) if isinstance(predictions.data, dict) else predictions.data
+        self.assertEqual(len(prediction_rows), 30)
+        self.assertEqual(prediction_rows[0]['forecast_date'], (today + timedelta(days=1)).isoformat())
+        self.assertFalse(GrowthPrediction.objects.filter(season=season).exists())
+
+
 class FeederLiveTelemetryTests(APITestCase):
     def setUp(self):
         from django.core.cache import caches
@@ -1171,13 +1222,19 @@ class FeederCalibrationTests(APITestCase):
 
 class FeederDailyPortionTests(APITestCase):
     def setUp(self):
+        from django.core.cache import caches
         from .models import Feeder
+        caches['feeder_live'].clear()
         self.feeder = Feeder.objects.create(
             schedule_type='daily', daily_schedule=['04:30', '12:00'],
             daily_portions_grams={'04:30': 20000}, portion_grams=50,
             feed_rate_grams_per_minute=1207.5,
         )
         self.client.force_authenticate(User.objects.create_user('feeder_settings_admin', is_staff=True))
+
+    def tearDown(self):
+        from django.core.cache import caches
+        caches['feeder_live'].clear()
 
     def test_daily_amount_and_runtime_for_20kg(self):
         from datetime import datetime
@@ -1208,6 +1265,60 @@ class FeederDailyPortionTests(APITestCase):
             'feed_rate_grams_per_minute': 0,
         }, format='json')
         self.assertEqual(response.status_code, 400)
+
+    def test_removing_last_daily_time_shows_no_next_feed(self):
+        from django.utils import timezone
+
+        self.feeder.auto_enabled = True
+        self.feeder.next_feed_at = timezone.now() + timezone.timedelta(hours=1)
+        self.feeder.save()
+        response = self.client.post('/api/feeder/update_settings/', {
+            'daily_schedule': [], 'daily_portions_grams': {},
+        }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.feeder.refresh_from_db()
+        self.assertIsNone(self.feeder.next_feed_at)
+        self.assertIsNone(response.data['next_feed_time'])
+        self.assertEqual(response.data['status'], 'unscheduled')
+
+    def test_old_empty_daily_fallback_is_cleared_without_feeding(self):
+        from django.core.management import call_command
+        from django.utils import timezone
+        from .models import FeedingLog
+
+        self.feeder.auto_enabled = True
+        self.feeder.daily_schedule = []
+        self.feeder.next_feed_at = timezone.now() + timezone.timedelta(hours=1)
+        self.feeder.save()
+
+        response = self.client.get('/api/feeder/')
+        self.assertIsNone(response.data[0]['next_feed_time'])
+        self.assertEqual(response.data[0]['status'], 'unscheduled')
+        call_command('process_auto_feeds', verbosity=0)
+        self.feeder.refresh_from_db()
+        self.assertIsNone(self.feeder.next_feed_at)
+        self.assertFalse(FeedingLog.objects.filter(feeder=self.feeder).exists())
+
+    def test_adding_time_after_empty_schedule_sets_only_that_next_feed(self):
+        from django.utils import timezone
+
+        self.feeder.auto_enabled = True
+        self.feeder.daily_schedule = []
+        self.feeder.next_feed_at = None
+        self.feeder.save()
+        self.client.get('/api/feeder/')  # A prior page load must not cache old settings.
+        slot = timezone.localtime(timezone.now() + timezone.timedelta(minutes=5)).strftime('%H:%M')
+        response = self.client.post('/api/feeder/update_settings/', {
+            'daily_schedule': [slot], 'daily_portions_grams': {slot: 2000},
+        }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.feeder.refresh_from_db()
+        self.assertEqual(self.feeder.daily_schedule, [slot])
+        self.assertIsNotNone(self.feeder.next_feed_at)
+        self.assertEqual(timezone.localtime(self.feeder.next_feed_at).strftime('%H:%M'), slot)
+        self.assertEqual(self.client.get('/api/feeder/').data[0]['daily_schedule'], [slot])
 
     def test_due_daily_feed_uses_its_20kg_amount(self):
         from datetime import timedelta

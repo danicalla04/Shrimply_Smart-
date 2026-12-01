@@ -334,12 +334,13 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
       {/* Header Stats */}
       <div className="grid grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-lg shadow">
-          <p className="text-sm text-slate-600">Current Weight</p>
+          <p className="text-sm text-slate-600">{latestMetric?.notes?.startsWith('Derived from accepted batch sampling') ? 'Latest Sample Weight' : 'Current Weight'}</p>
           <p className="text-2xl font-bold text-blue-600">
             {typeof latestMetric?.avg_weight_grams === 'number'
               ? `${latestMetric.avg_weight_grams.toFixed(2)}g`
               : 'N/A'}
           </p>
+          {latestMetric?.notes?.startsWith('Derived from accepted batch sampling') && <p className="text-xs text-slate-500 mt-1">Measured {latestMetric.date}</p>}
         </div>
         <div className="bg-white p-4 rounded-lg shadow">
           <p className="text-sm text-slate-600">Shrimp Count</p>
@@ -459,7 +460,7 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
               <p className="text-xs text-slate-500 mt-1">
                 Model: {modelVersion || 'none yet'}
                 {envModifier != null ? ` · env modifier ${Number(envModifier).toFixed(2)}` : ''}
-                {' · '}Save a growth entry or click regenerate to refresh
+                {' · '}Forecast uses the latest saved growth metric or accepted batch sampling
               </p>
               {nearestRec && (
                 <p className="text-xs text-slate-500 mt-1">
@@ -521,7 +522,7 @@ export default function GrowthAnalytics({ seasonId, seasonName }) {
 
           {predictions.length === 0 && (
             <div className="text-center p-4 text-slate-500 text-sm bg-white rounded-lg border">
-              No predictions yet. Click &quot;Regenerate ML forecast&quot; after entering growth data.
+              No predictions yet. Add a valid batch sampling or growth measurement.
             </div>
           )}
 

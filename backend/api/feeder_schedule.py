@@ -29,6 +29,12 @@ def process_due_feeder(feeder_id, now=None):
 
     with transaction.atomic():
         feeder = Feeder.objects.select_for_update().get(pk=feeder_id)
+        if feeder.schedule_type == 'daily' and not feeder.daily_schedule:
+            if feeder.next_feed_at is not None:
+                feeder.next_feed_at = None
+                feeder.save(update_fields=['next_feed_at'])
+            result.status = 'unscheduled'
+            return result
         due_at = feeder.next_feed_at
         if not feeder.auto_enabled or due_at is None or due_at > now:
             return result

@@ -35,6 +35,12 @@ class Command(BaseCommand):
 
     def process_once(self):
         now = timezone.now()
+        cleared = Feeder.objects.filter(
+            auto_enabled=True, schedule_type='daily', daily_schedule=[],
+            next_feed_at__isnull=False,
+        ).update(next_feed_at=None)
+        if cleared:
+            self.stdout.write(f'Cleared {cleared} next feed(s) with no daily times')
         stopped = stop_due_servo_jobs(now=now)
         if stopped:
             self.stdout.write(f'Stopped {stopped} timed servo run(s)')

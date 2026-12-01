@@ -86,7 +86,7 @@ class FeederSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
     def get_next_feed_time(self, obj):
-        if not obj.auto_enabled:
+        if not obj.auto_enabled or (obj.schedule_type == 'daily' and not obj.daily_schedule):
             return None
         return obj.next_feed_at or obj.get_next_feed_time()
 
@@ -96,6 +96,9 @@ class FeederSerializer(serializers.ModelSerializer):
 
         if not obj.auto_enabled:
             return 'manual'
+
+        if obj.schedule_type == 'daily' and not obj.daily_schedule:
+            return 'unscheduled'
 
         if obj.next_feed_at and obj.next_feed_at > now:
             return 'scheduled'

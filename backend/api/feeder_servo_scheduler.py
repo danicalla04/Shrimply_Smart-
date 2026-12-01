@@ -133,6 +133,11 @@ def ensure_next_servo_job_seeded(*, device_id: str = "wemos-poller") -> Optional
 
     if not feeder.auto_enabled:
         return None
+    if feeder.schedule_type == 'daily' and not feeder.daily_schedule:
+        if feeder.next_feed_at is not None:
+            feeder.next_feed_at = None
+            feeder.save(update_fields=['next_feed_at'])
+        return None
     now = timezone.now()
 
     # If we already have a future job queued, don't add another.
