@@ -14,7 +14,6 @@ import {
   Filler,
 } from 'chart.js'
 import * as reportsService from '../services/reports'
-import { getSensorReadings } from '../services/sensors'
 import { fetchHistorySettings } from '../services/historySettings'
 import { listSeasons } from '../services/seasonBackend'
 import { useLanguage } from '../context/LanguageContext'
@@ -61,25 +60,12 @@ const Toast = ({ message, type, onClose }) => {
   )
 }
 
-const SummaryCard = ({ icon, label, value, unit, min, max, colorClass }) => (
-  <div className="glass-card p-5 rounded-2xl">
-    <div className="flex items-center gap-2 mb-2 text-slate-600 text-sm">{icon} {label}</div>
-    <div className={`text-3xl font-bold ${colorClass}`}>{value}<span className="text-base ml-1 opacity-70">{unit}</span></div>
-    {(min !== undefined && max !== undefined) && (
-      <div className="text-xs text-slate-500 mt-1">Min {min} — Max {max}</div>
-    )}
-  </div>
-)
-
-/* ─── main component ───────────────────────────────────────────── */
 const Reports = () => {
   const privileges = usePrivileges()
   const { t } = useLanguage()
 
   /* ── state ─────────────────────────────────────────────────── */
-  const [loading, setLoading] = useState(false)
   const [generating, setGenerating] = useState(false)
-  const [sensorData, setSensorData] = useState([])
 
   // Active report (last generated / viewed)
   const [activeReport, setActiveReport] = useState(null)
@@ -108,21 +94,6 @@ const Reports = () => {
   const [toast, setToast] = useState(null)
   const showToast = useCallback((message, type = 'success') => setToast({ message, type }), [])
 
-  // Chart data & stats from raw sensor
-  const [chartData, setChartData] = useState({
-    ph: { labels: [], data: [] },
-    turbidity: { labels: [], data: [] },
-    tds: { labels: [], data: [] },
-  })
-  const [stats, setStats] = useState({
-    avgTemp: 0, avgPh: 0, avgTurb: 0, avgTds: 0,
-    minTemp: 0, maxTemp: 0, minPh: 0, maxPh: 0,
-    minTurb: 0, maxTurb: 0, minTds: 0, maxTds: 0,
-    tempChange: 0,
-  })
-
-  /* ── init ──────────────────────────────────────────────────── */
-  useEffect(() => { fetchData() }, [])
   useEffect(() => { loadReportHistory(1); loadDefaultEmail(); loadSeasons() }, [])
 
   const loadDefaultEmail = async () => {
@@ -155,80 +126,7 @@ const Reports = () => {
     } catch (err) { console.error('Failed to load report history', err) }
   }
 
-  /* ── fetch sensor data for report charts and summary cards ── */
-  const fetchData = async () => {
-    setLoading(true)
-    try {
-      const statsResp = await getSensorReadings(2, 1, 500)
-      const statsReadings = Array.isArray(statsResp.results) ? statsResp.results : []
-      setSensorData(statsReadings)
-      if (statsReadings.length) {
-        processChartData(statsReadings)
-        calculateStats(statsReadings)
-      } else {
-        setChartData({
-          ph: { labels: [], data: [] },
-          turbidity: { labels: [], data: [] },
-          tds: { labels: [], data: [] },
-        })
-      }
-    } catch (error) { console.error('Error fetching sensor data:', error) }
-    finally { setLoading(false) }
-  }
-
-  const processChartData = (readings) => {
-    const subset = readings.slice(0, 20).reverse()
-    const labels = subset.map(r => new Date(r.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))
-    setChartData({
-      ph: { labels, data: subset.map(r => parseFloat(r.ph) || 0) },
-      turbidity: { labels, data: subset.map(r => parseFloat(r.turbidity) || 0) },
-      tds: { labels, data: subset.map(r => parseFloat(r.tds) || 0) },
-    })
-  }
-
-  const calculateStats = (readings) => {
-    if (!readings.length) return
-    const nums = (arr) => arr.map(v => (v == null || v === '' ? NaN : Number(v))).filter(n => Number.isFinite(n))
-    const avg = (arr) => (arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 0)
-
-    // All sensor averages use current noon→noon window (12:00–12:00)
-    const now = new Date()
-    const noonToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0)
-    const windowStart = now >= noonToday ? noonToday : new Date(noonToday.getTime() - 24 * 60 * 60 * 1000)
-    const windowEnd = new Date(windowStart.getTime() + 24 * 60 * 60 * 1000)
-    const dayReadings = readings.filter(r => {
-      const t = new Date(r.timestamp).getTime()
-      return t >= windowStart.getTime() && t < windowEnd.getTime()
-    })
-    const source = dayReadings.length ? dayReadings : readings
-
-    const temps = nums(source.map(r => r.temperature))
-    const phs = nums(source.map(r => r.ph))
-    const turbidities = nums(source.map(r => r.turbidity))
-    const tdss = nums(source.map(r => r.tds))
-
-    const recent = temps.slice(0, 7)
-    const previous = temps.slice(7, 14)
-    const tempChange = previous.length ? (avg(recent) - avg(previous)).toFixed(1) : 0
-
-    setStats({
-      avgTemp: temps.length ? avg(temps).toFixed(1) : '—',
-      minTemp: temps.length ? Math.min(...temps).toFixed(1) : '—',
-      maxTemp: temps.length ? Math.max(...temps).toFixed(1) : '—',
-      avgPh: phs.length ? avg(phs).toFixed(1) : '—',
-      minPh: phs.length ? Math.min(...phs).toFixed(1) : '—',
-      maxPh: phs.length ? Math.max(...phs).toFixed(1) : '—',
-      avgTurb: turbidities.length ? avg(turbidities).toFixed(2) : '—',
-      minTurb: turbidities.length ? Math.min(...turbidities).toFixed(2) : '—',
-      maxTurb: turbidities.length ? Math.max(...turbidities).toFixed(2) : '—',
-      avgTds: tdss.length ? Math.round(avg(tdss)) : '—',
-      minTds: tdss.length ? Math.round(Math.min(...tdss)) : '—',
-      maxTds: tdss.length ? Math.round(Math.max(...tdss)) : '—',
-      tempChange,
-    })
-  }
-
-  /* ── report generation ─────────────────────────────────────── */
+  /* ── report generation ── */
   const handleGenerateReport = async (type) => {
     if (type === 'seasonal') {
       setSeasonModalOpen(true)
@@ -423,7 +321,6 @@ const Reports = () => {
 
   /* ── derived: active report data ───────────────────────────── */
   const summary = activeReport?.summary || {}
-  const sensorSummary = summary.sensor_data || {}
   const alertSummary = summary.alerts || {}
   const feedingSummary = summary.feeding || {}
   const seasonSummary = summary.season || null
@@ -436,13 +333,6 @@ const Reports = () => {
   const growthForecast = summary.growth_forecast || null
   const insights = Array.isArray(activeReport?.insights) ? activeReport.insights : []
 
-  // Use report summary for cards when available, else fall back to sensor stats
-  const cardTemp = sensorSummary.temperature || {}
-  const cardPh = sensorSummary.ph || {}
-  const cardTurb = sensorSummary.turbidity || {}
-  const cardTds = sensorSummary.tds || {}
-
-  /* ── alert bar-chart data ──────────────────────────────────── */
   const alertBarData = {
     labels: Object.keys(alertSummary.by_parameter || {}).map(k => k.charAt(0).toUpperCase() + k.slice(1)),
     datasets: [{
@@ -527,39 +417,6 @@ const Reports = () => {
     },
   }
 
-  /* ── line chart configs ────────────────────────────────────── */
-  const makeLineDataset = (label, data, color) => ({
-    labels: chartData.ph.labels,
-    datasets: [{
-      label,
-      data,
-      borderColor: color,
-      backgroundColor: color.replace('rgb', 'rgba').replace(')', ',0.1)'),
-      borderWidth: 2,
-      fill: true,
-      tension: 0.4,
-      pointRadius: 3,
-      pointHoverRadius: 5,
-      pointBackgroundColor: color,
-    }],
-  })
-  const phData = makeLineDataset('pH Level', chartData.ph.data, 'rgb(34,197,94)')
-  const turbidityData = makeLineDataset('Turbidity (NTU)', chartData.turbidity.data, 'rgb(14,165,233)')
-  const tdsData = makeLineDataset('TDS/EC (ppm)', chartData.tds.data, 'rgb(249,115,22)')
-
-  const chartOptions = {
-    responsive: true, maintainAspectRatio: false,
-    plugins: { legend: { display: false }, tooltip: { backgroundColor: 'rgba(0,0,0,0.8)', titleColor: '#fff', bodyColor: '#fff', borderColor: 'rgba(255,255,255,0.1)', borderWidth: 1 } },
-    scales: {
-      x: { grid: { color: 'rgba(255,255,255,0.1)' }, ticks: { color: '#9ca3af', font: { size: 11 } } },
-      y: { grid: { color: 'rgba(255,255,255,0.1)' }, ticks: { color: '#9ca3af', font: { size: 11 } } },
-    },
-    elements: { point: { radius: 3, hoverRadius: 5 }, line: { tension: 0.3 } },
-  }
-  const phOptions = { ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, min: 5, max: 9 } } }
-  const turbidityOptions = { ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, min: 0, max: 5 } } }
-  const tdsOptions = { ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, beginAtZero: false } } }
-
   const insightColor = (type) => ({ critical: 'border-red-400 bg-red-50 text-red-700', warning: 'border-yellow-400 bg-yellow-50 text-yellow-700', info: 'border-blue-400 bg-blue-50 text-blue-700' }[type] || 'border-slate-400 bg-slate-50 text-slate-700')
   const insightIcon = (type) => ({ critical: '🔴', warning: '🟡', info: '🔵' }[type] || 'ℹ️')
 
@@ -631,19 +488,19 @@ const Reports = () => {
           <div className="flex flex-wrap gap-3">
             <button
               onClick={handleExportExcel}
-              disabled={exportIdle || loading || (activeReport?.report_type !== 'seasonal' && sensorData.length === 0)}
+              disabled={exportIdle}
               className={exportIdle ? exportIdleClass : `${exportBtnBase} bg-emerald-700 hover:bg-emerald-800`}
-              title={exportIdle ? 'Generate a report first' : (activeReport?.report_type === 'seasonal' ? 'Export seasonal daily Excel' : 'Export sensor readings')}
+              title={exportIdle ? 'Generate a report first' : 'Export the generated report as Excel'}
             >
               📊 {t('exportToExcel')}
             </button>
-            <button onClick={handleGeneratePDF} disabled={exportIdle || loading}
+            <button onClick={handleGeneratePDF} disabled={exportIdle}
               className={exportIdle ? exportIdleClass : `${exportBtnBase} bg-rose-700 hover:bg-rose-800`}
               title={exportIdle ? 'Generate a report first' : 'Export the generated report as PDF'}>
               📄 {t('generatePDFReport')}
             </button>
             <button onClick={() => { if (activeReport) openEmailModal(activeReport.id); else showToast('Generate a report first', 'error') }}
-              disabled={exportIdle || loading || !privileges.update}
+              disabled={exportIdle || !privileges.update}
               className={exportIdle ? exportIdleClass : `${exportBtnBase} bg-indigo-700 hover:bg-indigo-800`}
               title={exportIdle ? 'Generate a report first' : undefined}>
               📧 {t('emailReport')}
@@ -658,37 +515,8 @@ const Reports = () => {
         )}
       </div>
 
-      {/* ═══ Section B: Summary Cards ═══ */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <SummaryCard icon="🌡️" label={t('averageTemperature')} colorClass="text-red-600"
-          value={cardTemp.avg ?? stats.avgTemp} unit="°C"
-          min={cardTemp.min ?? stats.minTemp} max={cardTemp.max ?? stats.maxTemp} />
-        <SummaryCard icon="🧪" label={t('averagePh')} colorClass="text-green-600"
-          value={cardPh.avg ?? stats.avgPh} unit=""
-          min={cardPh.min ?? stats.minPh} max={cardPh.max ?? stats.maxPh} />
-        <SummaryCard icon="🫧" label={t('turbidity')} colorClass="text-blue-600"
-          value={cardTurb.avg ?? stats.avgTurb} unit="NTU"
-          min={cardTurb.min ?? stats.minTurb} max={cardTurb.max ?? stats.maxTurb} />
-        <SummaryCard icon="📏" label={t('averageTds')} colorClass="text-yellow-600"
-          value={cardTds.avg ?? stats.avgTds} unit="ppm"
-          min={cardTds.min ?? stats.minTds} max={cardTds.max ?? stats.maxTds} />
-      </div>
-
-      {/* ═══ Section C: Charts ═══ */}
+      {/* Charts included with a generated report */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('phLevelTrend')}</h3>
-          <div className="h-64"><Line data={phData} options={phOptions} /></div>
-        </div>
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('turbidityTrend')}</h3>
-          <div className="h-64"><Line data={turbidityData} options={turbidityOptions} /></div>
-        </div>
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('tdsEcTrend')}</h3>
-          <div className="h-64"><Line data={tdsData} options={tdsOptions} /></div>
-        </div>
-
         {/* Bar charts — only show when a report is active */}
         {Object.keys(alertSummary.by_parameter || {}).length > 0 && (
           <div className="glass-card p-5 rounded-2xl">
