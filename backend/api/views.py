@@ -28,7 +28,7 @@ from asgiref.sync import async_to_sync
 from .alert_service import AlertService
 from .feeder_servo_scheduler import cancel_future_servo_jobs, enqueue_servo_job
 from .feeder_schedule import process_due_feeder
-from .feeder_level import LOW_FEED_PERCENT, fresh_hopper_percent
+from .feeder_level import fresh_hopper_percent
 from .feeder_live import latest_feeder_sample, record_feeder_sample
 import requests
 import os
@@ -175,34 +175,11 @@ def _lock_feeder_alerts_on(feeder):
 
 
 def _maybe_alert_feeder_capacity_low(feeder: Feeder):
+    """Use only fresh ultrasonic telemetry for the 15% low-feed alert."""
     _lock_feeder_alerts_on(feeder)
     if fresh_hopper_percent() is not None:
-        AlertService.check_feeder_level()
-        return None
-
-    cap_max = float(getattr(feeder, 'capacity_max', 0) or 0)
-    cap_cur = float(getattr(feeder, 'capacity_current', 0) or 0)
-    low_percent = int(LOW_FEED_PERCENT)
-
-    if cap_max <= 0:
-        return None
-
-    percent = int(round(max(0.0, min(100.0, (cap_cur / cap_max) * 100.0))))
-    if percent > low_percent:
-        return None
-
-    severity = 'critical' if percent == 0 else 'warning'
-    title = 'Feeder is empty' if percent == 0 else 'Feeder capacity is low'
-    msg = f"{title}: {percent}% remaining (threshold: {low_percent}%)."
-
-    return _create_and_broadcast_alert(
-        parameter='feeder_capacity',
-        severity=severity,
-        value=float(percent),
-        threshold_min=float(low_percent),
-        threshold_max=100.0,
-        message=msg,
-    )
+        return AlertService.check_feeder_level()
+    return None
 
 
 def _proxy_wemos(path: str, method: str = 'GET', data=None, headers=None, include_text: bool = False):

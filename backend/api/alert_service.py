@@ -497,72 +497,10 @@ class AlertService:
     @staticmethod
     def check_feeder_connection():
         """
-        Create/refresh a SINGLE open 'feeder_connection' alert when the feeder
-        device (ultrasonic telemetry) is offline or stale. When the device is
-        fresh again with an ultrasonic reading, automatically mark the alert read.
-        Returns newly created Alert objects for WS broadcast.
+        Feeder connection is shown in hardware status, not as an alert.
+        An absent ultrasonic reading must never create a feeder alert.
         """
-        from .models import FeederTelemetry
-
-        created = []
-        param = 'feeder_connection'
-        now = timezone.now()
-        level = fresh_hopper_percent(now)
-        if level is not None:
-            AlertService.recover_alerts(feeder_telemetry=level[1])
-            return created
-        latest = FeederTelemetry.objects.filter(distance_cm__isnull=False).order_by('-timestamp').first()
-
-        age_sec = None
-        if latest is not None and latest.timestamp is not None:
-            age_sec = (now - latest.timestamp).total_seconds()
-
-        if AlertService.is_snoozed(param):
-            return created
-
-        if latest is None:
-            msg = 'Feeder device offline — ultrasonic disconnected (no telemetry yet).'
-        else:
-            when_str = timezone.localtime(latest.timestamp).strftime('%Y-%m-%d %H:%M:%S')
-            msg = (
-                f'Feeder device offline — ultrasonic disconnected. '
-                f'Last saved history at {when_str} ({format_alert_age(age_sec)} ago).'
-            )
-
-        # Keep a single open alert; just refresh its timestamp/message.
-        open_alert = Alert.objects.filter(parameter=param, resolved=False).first()
-        if open_alert:
-            if open_alert.message != msg:
-                open_alert.message = msg
-            open_alert.timestamp = now
-            open_alert.save(update_fields=['message', 'timestamp'])
-            return created
-
-        lock_key = f'{AlertService._CREATE_LOCK_PREFIX}{param}'
-        if not cache.add(lock_key, True, timeout=15):
-            return created
-        alert = None
-        try:
-            if Alert.objects.filter(parameter=param, resolved=False).exists():
-                return created
-            alert = Alert.objects.create(
-                parameter=param,
-                severity='critical',
-                value=None,
-                threshold_min=0,
-                threshold_max=0,
-                message=msg,
-            )
-        finally:
-            cache.delete(lock_key)
-
-        if alert is None:
-            return created
-
-        AlertService.notify_alert_async(alert)
-        created.append(alert)
-        logger.warning('[FEEDER] %s', msg)
-        return created
+        return []
 
     @staticmethod
     def check_feeder_level():
@@ -589,6 +527,10 @@ class AlertService:
 
         level = fresh_hopper_percent(now)
         if level is None:
+            Alert.objects.filter(parameter='feeder_level', resolved=False).update(
+                resolved=True,
+                message='Low-feed alert closed because no fresh ultrasonic level is available.',
+            )
             return created
         percent, latest = level
         dist = float(latest.distance_cm)

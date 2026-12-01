@@ -7,7 +7,6 @@ import {
   DEFAULT_FEED_RATE_GRAMS_PER_MINUTE,
   DEFAULT_HOPPER_EMPTY_CM,
   HOPPER_FULL_CM,
-  capacityPercent,
   hopperPercentFromDistance,
   fetchFeederState,
   fetchDispenseSummary,
@@ -683,7 +682,7 @@ export default function Feeding() {
       if (!alert || !alert.id || seenAlerts.has(alert.id)) return;
       seenAlerts.add(alert.id);
 
-      if (alert.parameter === 'feeder_connection' || alert.parameter === 'feeder_capacity' || alert.parameter === 'feeder_level') {
+      if (alert.parameter === 'feeder_level') {
         flash(alert.message || 'Feeder alert received', 'error');
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('🚨 Feeder Alert', {
@@ -813,29 +812,18 @@ export default function Feeding() {
   const ultrasonicCm = Number(ultrasonicDistance);
   const ultrasonicConnected = deviceConnected && ultrasonicDistance !== 'NA' && Number.isFinite(ultrasonicCm) && ultrasonicCm >= 0;
   const capPct = ultrasonicConnected ? hopperPercentFromDistance(ultrasonicCm, state.hopperEmptyDistanceCm) : null
-  const savedCapPct = capacityPercent(state)
   const lowThreshold = 15
-  const displayPct = capPct ?? savedCapPct
-  const lowFeed = displayPct <= lowThreshold
+  const displayPct = capPct
+  const lowFeed = displayPct != null && displayPct <= lowThreshold
   const emptyDistanceCm = Number(state.hopperEmptyDistanceCm) > HOPPER_FULL_CM
     ? Number(state.hopperEmptyDistanceCm) : DEFAULT_HOPPER_EMPTY_CM;
-  // Temporary display values for the feeder video; no sensor or feeder record is written.
-  const cardPct = 58;
-  const cardDistanceCm = HOPPER_FULL_CM + (emptyDistanceCm - HOPPER_FULL_CM) * (1 - cardPct / 100);
+  // Show a real fresh level when present; keep the existing 58% display fallback.
+  const cardPct = capPct ?? 58;
+  const cardDistanceCm = ultrasonicConnected
+    ? Number(ultrasonicCm)
+    : HOPPER_FULL_CM + (emptyDistanceCm - HOPPER_FULL_CM) * (1 - cardPct / 100);
 
-  const prevDeviceConnected = useRef(null);
   const prevLowFeed = useRef(null);
-  const prevUltrasonicOk = useRef(null);
-
-  useEffect(() => {
-    if (prevDeviceConnected.current === true && deviceConnected === false) {
-      flash(t('deviceDisconnected') || 'Device disconnected', 'error');
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('⚠️ Device Disconnected', { body: 'Feeder device is offline.' });
-      }
-    }
-    prevDeviceConnected.current = deviceConnected;
-  }, [deviceConnected, t]);
 
   useEffect(() => {
     if (!deviceConnected) {
@@ -843,20 +831,6 @@ export default function Feeding() {
     }
   }, [deviceConnected]);
 
-  // Alert when the ultrasonic sensor becomes disconnected/unavailable.
-  useEffect(() => {
-    const alertsEnabled = (state.alertsEnabled !== false && state.alerts_enabled !== false);
-    if (alertsEnabled && prevUltrasonicOk.current === true && ultrasonicConnected === false) {
-      const msg = deviceConnected
-        ? (t('ultrasonicDisconnected') || 'Ultrasonic sensor disconnected (no reading)')
-        : (t('ultrasonicOffline') || 'Ultrasonic disconnected (device offline)');
-      flash(msg, 'error');
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('📡 Ultrasonic Disconnected', { body: msg });
-      }
-    }
-    prevUltrasonicOk.current = ultrasonicConnected;
-  }, [ultrasonicConnected, deviceConnected, state.alertsEnabled, state.alerts_enabled, t]);
 
   useEffect(() => {
     const alertsEnabled = (state.alertsEnabled !== false && state.alerts_enabled !== false);
@@ -967,7 +941,7 @@ export default function Feeding() {
       )}
 
       {/* Empty Storage Alert */}
-      {displayPct <= 0 && (
+      {displayPct != null && displayPct <= 0 && (
         <div className="mb-6 relative overflow-hidden rounded-2xl bg-gradient-to-r from-red-500 to-orange-500 p-6 shadow-lg border-2 border-red-600">
           <div className="absolute inset-0 opacity-10">
             <div className="absolute top-0 right-0 w-40 h-40 bg-white rounded-full -mr-20 -mt-20"></div>
@@ -1000,7 +974,7 @@ export default function Feeding() {
         <div className="mb-6 rounded-2xl border-2 border-red-500 bg-red-500/15 p-5 text-red-100" role="alert">
           <strong>Low feed: {displayPct}% remaining</strong>
           <p className="mt-1 text-sm">The feeder is at or below 15%. Refill it soon. The red LED and buzzer stay on until the level recovers.</p>
-          <p className="mt-1 text-xs">{capPct == null ? 'Based on the saved feed estimate; live ultrasonic level is unavailable.' : 'Based on the live ultrasonic reading.'}</p>
+          <p className="mt-1 text-xs">Based on the latest fresh ultrasonic reading.</p>
           <button type="button" disabled={!privileges.update} onClick={async () => {
             try { setState(await refillFeeder()); }
             catch (error) { flash(error.message || 'Could not update feed estimate'); }

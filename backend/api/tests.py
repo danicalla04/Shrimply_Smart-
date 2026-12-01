@@ -1051,7 +1051,7 @@ class ConnectionAlertRecoveryTests(APITestCase):
         FeederTelemetry.objects.create(distance_cm=None)
         connection.refresh_from_db()
         self.assertFalse(connection.resolved)
-        FeederTelemetry.objects.create(distance_cm=35)
+        FeederTelemetry.objects.create(distance_cm=38)
         connection.refresh_from_db()
         low_feed.refresh_from_db()
         self.assertTrue(connection.resolved)
@@ -1612,7 +1612,7 @@ class FeederDailyPortionTests(APITestCase):
         self.assertEqual(response.data['basis'], 'recorded_feed_amounts')
         self.assertEqual(response.data['last_command_grams'], 25)
 
-    def test_saved_low_capacity_appears_in_alert_panel_without_live_level(self):
+    def test_saved_low_capacity_does_not_alert_without_live_ultrasonic_level(self):
         from unittest.mock import patch
         from .alert_service import AlertService
         from .models import Alert
@@ -1620,9 +1620,26 @@ class FeederDailyPortionTests(APITestCase):
         self.feeder.save()
         with patch.object(AlertService, 'notify_alert_async'):
             self.assertEqual(self.client.get('/api/feeder/').status_code, 200)
-        alert = Alert.objects.get(parameter='feeder_capacity', resolved=False)
-        self.assertEqual((alert.severity, alert.value), ('warning', 10))
-        self.assertIn('15%', alert.message)
+        self.assertFalse(Alert.objects.filter(parameter='feeder_capacity', resolved=False).exists())
+
+    def test_missing_ultrasonic_does_not_create_disconnected_alert(self):
+        from .alert_service import AlertService
+        from .models import Alert
+        self.assertEqual(AlertService.check_feeder_connection(), [])
+        self.assertFalse(Alert.objects.filter(parameter='feeder_connection').exists())
+
+    def test_old_low_feed_alert_closes_when_ultrasonic_is_stale(self):
+        from unittest.mock import patch
+        from .alert_service import AlertService
+        from .models import Alert
+        alert = Alert.objects.create(
+            parameter='feeder_level', severity='critical', value=10,
+            message='Low feed', resolved=False,
+        )
+        with patch('api.alert_service.fresh_hopper_percent', return_value=None):
+            self.assertEqual(AlertService.check_feeder_level(), [])
+        alert.refresh_from_db()
+        self.assertTrue(alert.resolved)
 
 
 class CombinedBatchFeedingSummaryTests(APITestCase):
