@@ -1,22 +1,21 @@
-import axios from 'axios'
 import { authService } from './auth'
 import API_BASE from './apiConfig'
 
 export async function fetchAlerts(page = 1, pageSize = 20) {
-  try {
-    const response = await authService.apiCall(`${API_BASE}/alerts/?page=${page}&page_size=${pageSize}`)
-    if (response && typeof response.json === 'function') {
-      const data = await response.json()
-      if (data && 'results' in data) return data
-      return { count: Array.isArray(data) ? data.length : 0, results: Array.isArray(data) ? data : [], next: null, previous: null }
-    }
-    const data = response?.data || []
-    if (data && typeof data === 'object' && 'results' in data) return data
-    return { count: Array.isArray(data) ? data.length : 0, results: Array.isArray(data) ? data : [], next: null, previous: null }
-  } catch (error) {
-    console.error('Failed to fetch alerts:', error)
-    return { count: 0, results: [], next: null, previous: null }
+  const response = await authService.apiCall(`${API_BASE}/alerts/?page=${page}&page_size=${pageSize}`)
+  if (response && typeof response.json === 'function') {
+    const contentType = response.headers?.get('content-type') || ''
+    if (!contentType.includes('application/json')) throw new Error(`Alerts API returned HTTP ${response.status} instead of JSON`)
+    const data = await response.json()
+    if (!response.ok) throw new Error(data?.detail || data?.error || `Alerts API returned HTTP ${response.status}`)
+    if (data && 'results' in data) return data
+    if (Array.isArray(data)) return { count: data.length, results: data, next: null, previous: null }
+    throw new Error('Alerts API returned an unexpected response')
   }
+  const data = response?.data
+  if (data && typeof data === 'object' && 'results' in data) return data
+  if (Array.isArray(data)) return { count: data.length, results: data, next: null, previous: null }
+  throw new Error('Could not load alerts from the server')
 }
 
 export async function fetchUnresolvedAlerts() {

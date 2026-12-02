@@ -1,5 +1,5 @@
 import { usePrivileges } from '../context/PrivilegesContext'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import AlertCard from '../components/AlertCard'
 import { useLanguage } from '../context/LanguageContext'
 import { fetchAlerts, resolveAlert, resolveAllAlerts, deleteAlert } from '../services/alerts'
@@ -21,16 +21,14 @@ function alertTitle(alert) {
   const sev = (alert?.severity || 'warning').toUpperCase()
   return `${sev} · ${label}`
 }
-import { getThresholds } from '../services/settings'
 import { fetchLatestSensors } from '../services/sensors'
-import { getFeederState, capacityPercent } from '../services/feeder'
 import { alertWebSocket } from '../services/alertWebSocket'
 
 const Alert = () => {
   const privileges = usePrivileges()
   const { t } = useLanguage()
   const [alerts, setAlerts] = useState([])
-  const thresholds = useMemo(() => getThresholds(), [])
+  const [loadError, setLoadError] = useState('')
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1)
@@ -41,6 +39,7 @@ const Alert = () => {
   const loadAlerts = async (page = 1) => {
     try {
       const data = await fetchAlerts(page, ALERTS_PER_PAGE)
+      setLoadError('')
       const results = Array.isArray(data.results) ? data.results : []
       setTotalCount(data.count || 0)
       setCurrentPage(page)
@@ -54,8 +53,7 @@ const Alert = () => {
       })))
     } catch (error) {
       console.error('Failed to fetch alerts:', error)
-      // Fallback to local alerts
-      generateLocalAlerts()
+      setLoadError(error.message || 'Could not load saved alerts')
     }
   }
 
@@ -108,65 +106,6 @@ const Alert = () => {
     const interval = setInterval(refresh, 10_000)
     return () => clearInterval(interval)
   }, [currentPage])
-
-  // Generate local alerts as fallback
-  const generateLocalAlerts = async () => {
-    try {
-      const sensors = await fetchLatestSensors()
-      const feeder = getFeederState()
-      const now = new Date()
-      const ts = now.toLocaleString()
-
-      const list = []
-      const pushAlert = (key, label, unit, value) => {
-        const range = thresholds[key]
-        if (!range) return
-        if (value < range.min) {
-          list.push({
-            id: `${key}-low-${now.getTime()}`,
-            title: `${label} Low`,
-            message: `${label} is low at ${value}${unit}. Normal range is ${range.min}–${range.max} ${unit}.`,
-            type: 'warning',
-            timestamp: ts,
-            isRead: false,
-          })
-        } else if (value > range.max) {
-          list.push({
-            id: `${key}-high-${now.getTime()}`,
-            title: `${label} High`,
-            message: `${label} is high at ${value}${unit}. Normal range is ${range.min}–${range.max} ${unit}.`,
-            type: 'critical',
-            timestamp: ts,
-            isRead: false,
-          })
-        }
-      }
-
-      pushAlert('temperature', 'Temperature', '°C', Number(sensors.temperature.toFixed ? sensors.temperature.toFixed(1) : sensors.temperature))
-      pushAlert('ph', 'pH Level', '', Number(sensors.ph.toFixed ? sensors.ph.toFixed(1) : sensors.ph))
-      pushAlert('turbidity', 'Turbidity', ' NTU', Number(sensors.turbidity.toFixed ? sensors.turbidity.toFixed(1) : sensors.turbidity))
-      pushAlert('tds', 'TDS', ' ppm', Number(sensors.tds))
-
-      // Feeder capacity alert
-      const pct = capacityPercent(feeder)
-      if (pct <= feeder.lowPercent) {
-        list.push({
-          id: `feeder-low-${now.getTime()}`,
-          title: pct === 0 ? 'Feeder Empty' : 'Feeder Low',
-          message: pct === 0
-            ? `Feeder is empty. Refill to resume feeding.`
-            : `Feeder capacity low at ${pct}%. Consider refilling soon (max ${feeder.capacityMax} g).`,
-          type: pct === 0 ? 'critical' : 'warning',
-          timestamp: ts,
-          isRead: false,
-        })
-      }
-
-      setAlerts(list)
-    } catch (error) {
-      console.error('Failed to generate local alerts:', error)
-    }
-  }
 
   const [filter, setFilter] = useState('all')
   const [pendingDelete, setPendingDelete] = useState(null)
@@ -233,6 +172,7 @@ const Alert = () => {
   return (
     <div className="p-6">
       <div className="mb-8">
+        {loadError && <div role="alert" className="mb-4 rounded-lg border border-rose-400/40 bg-rose-500/10 p-3 text-sm text-rose-200">Could not load saved alerts: {loadError}</div>}
         <div className="flex items-center justify-between mb-4">
           <div>
             <div className="pond-kicker">Notifications</div>
