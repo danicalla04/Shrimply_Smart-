@@ -5,7 +5,6 @@ import { authService } from '../services/auth'
 import API_BASE from '../services/apiConfig'
 import { wemosApi } from '../services/wemos'
 import { DEFAULT_HOPPER_EMPTY_CM, FEEDER_TELEMETRY_STALE_MS, fetchFeederState, hopperPercentFromDistance, updateFeederSettings } from '../services/feeder'
-import { fetchLatestSensors } from '../services/sensors'
 
 const OUTPUTS = [
   { target: 'LED1', label: 'Blue LED', pin: 'D9' },
@@ -25,7 +24,6 @@ export default function HardwareControls() {
   const [telemetry, setTelemetry] = useState(null)
   const [sensorStatus, setSensorStatus] = useState(null)
   const [outputReport, setOutputReport] = useState(null)
-  const [recordedSensors, setRecordedSensors] = useState(null)
   const [now, setNow] = useState(Date.now())
   const [busy, setBusy] = useState('')
   const [lastRequest, setLastRequest] = useState({})
@@ -56,8 +54,6 @@ export default function HardwareControls() {
       } catch {
         if (active) setOutputReport(null)
       }
-      const latestSensors = await fetchLatestSensors()
-      if (active) setRecordedSensors(latestSensors)
       if (active) setNow(Date.now())
     }
     refresh()
@@ -186,29 +182,6 @@ export default function HardwareControls() {
             </>
           ) : <p className="text-sm text-slate-400">Automatic status is unavailable.</p>}
         </div>
-        {recordedSensors?.timestamp && (
-          <div className="mt-4 rounded-xl border border-slate-500/30 p-4">
-            <h3 className="font-semibold mb-1">Last recorded water readings</h3>
-            <p className="mb-3 text-xs text-slate-400">Saved {new Date(recordedSensors.timestamp).toLocaleString()}. These values do not confirm that the probes or WeMos are connected now.</p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-              <div>Temperature <strong className="block">{recordedSensors.temperature == null ? 'Unavailable' : `${recordedSensors.temperature} °C`}</strong></div>
-              <div>pH <strong className="block">{recordedSensors.ph ?? 'Unavailable'}</strong></div>
-              <div>Turbidity <strong className="block">{recordedSensors.turbidity == null ? 'Unavailable' : `${recordedSensors.turbidity} NTU`}</strong></div>
-              <div>TDS <strong className="block">{recordedSensors.tds == null ? 'Unavailable' : `${recordedSensors.tds} ppm`}</strong></div>
-            </div>
-          </div>
-        )}
-        {!reportLive && (
-          <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 p-4" role="status">
-            <div className="flex items-center gap-3">
-              <span className="h-5 w-5 shrink-0 rounded-full bg-yellow-400 shadow-[0_0_16px_#facc15]" aria-hidden="true" />
-              <div>
-                <h3 className="font-semibold text-amber-200">Yellow connection warning recommended</h3>
-                <p className="text-sm text-amber-100/80">No recent WeMos output report. Suggested warning: yellow LED, buzzer off. Check the receiver connection. The LED and buzzer above remain Unknown until the device reports their actual state.</p>
-              </div>
-            </div>
-          </div>
-        )}
         {outputMismatch && <p className="mt-3 rounded-lg bg-amber-500/15 p-3 text-sm text-amber-200" role="alert">Automatic status calls for {sensorStatus.color} with buzzer {sensorStatus.buzzer}, but the WeMos reports {outputReport.color} with buzzer {outputReport.buzzer}. Check the WeMos connection.</p>}
       </section>
 
