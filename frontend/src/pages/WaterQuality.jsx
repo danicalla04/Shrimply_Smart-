@@ -138,7 +138,7 @@ export default function WaterQuality() {
   const [sourceFile, setSourceFile] = useState(null)
   const [nowTs, setNowTs] = useState(() => Date.now())
   const [history, setHistory] = useState([])
-  const [rangeId, setRangeId] = useState('all')
+  const [rangeId, setRangeId] = useState('day')
   const [charts, setCharts] = useState({
     temperature: series('rgba(251,113,133,1)'),
     ph: series('rgba(45,212,191,1)'),
