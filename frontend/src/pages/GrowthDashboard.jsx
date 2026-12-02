@@ -6,6 +6,7 @@ import { EFFECTIVE_API_BASE } from '../services/apiConfig';
 import ShrimpQuantityForm from './ShrimpQuantityForm';
 import GrowthAnalytics from './GrowthAnalytics';
 import HistoricalAnalytics from './HistoricalAnalytics';
+import CompletedBatchComparison from './CompletedBatchComparison';
 import PageLoader from '../components/PageLoader';
 
 export default function GrowthDashboard() {
@@ -122,6 +123,7 @@ export default function GrowthDashboard() {
             </div>
           </div>
 
+          <CompletedBatchComparison seasons={seasons} />
           <HistoricalAnalytics seasonId={selectedSeasonId} seasons={seasons} />
 
           {/* Two Column Layout */}
