@@ -1174,6 +1174,52 @@ class ConnectionAlertRecoveryTests(APITestCase):
         from .models import Alert
         return Alert.objects.create(parameter=parameter, severity='critical', value=value, message='Disconnected')
 
+    def test_history_filters_show_read_yellow_warning_and_recorded_disconnect(self):
+        from .models import Alert
+        disconnect = self.alert('sensor_offline')
+        warning = Alert.objects.create(parameter='temperature', severity='warning',
+                                       value=30.5, message='Recorded high temperature', resolved=True)
+        response = self.client.get('/api/alerts/?severity=warning&read=true')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row['id'] for row in response.data['results']], [warning.id])
+        self.assertTrue(response.data['results'][0]['timestamp'])
+        summary = self.client.get('/api/alerts/history_summary/')
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(summary.data['read'], 1)
+        self.assertEqual(summary.data['unread'], 1)
+        self.assertEqual(summary.data['critical'], 1)
+        self.assertEqual(summary.data['warning'], 1)
+        self.assertTrue(Alert.objects.filter(pk=disconnect.pk, resolved=False).exists())
+
+    def test_historical_gap_and_threshold_warning_are_read_and_idempotent(self):
+        from datetime import timedelta
+        from io import StringIO
+        from django.core.management import call_command
+        from django.utils import timezone
+        from .models import Alert, SensorReading, Threshold
+
+        first = timezone.now() - timedelta(hours=3)
+        second = first + timedelta(hours=1)
+        Threshold.objects.create(parameter='temperature', min_value=25, max_value=30, unit=' C')
+        SensorReading.objects.bulk_create([
+            SensorReading(timestamp=first, temperature=28),
+            SensorReading(timestamp=second, temperature=30.5),
+        ])
+        output = StringIO()
+        call_command('backfill_sensor_alert_history', gap_minutes=30,
+                     max_warnings=5, apply=True, stdout=output)
+        call_command('backfill_sensor_alert_history', gap_minutes=30,
+                     max_warnings=5, apply=True, stdout=output)
+
+        self.assertEqual(Alert.objects.count(), 2)
+        gap = Alert.objects.get(message__startswith='Historical sensor data gap:')
+        warning = Alert.objects.get(message__startswith='Historical threshold warning:')
+        self.assertEqual(gap.timestamp, first + timedelta(minutes=30))
+        self.assertEqual(warning.timestamp, second)
+        self.assertTrue(gap.resolved and warning.resolved)
+        self.assertFalse(gap.email_sent or warning.email_sent)
+        self.assertIn('unconfirmed', gap.message)
+
     def test_saved_alerts_remain_readable_if_reconciliation_fails(self):
         from unittest.mock import patch
         saved = self.alert('ph', value=9)

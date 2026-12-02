@@ -2,7 +2,7 @@ import { usePrivileges } from '../context/PrivilegesContext'
 import { useEffect, useState } from 'react'
 import AlertCard from '../components/AlertCard'
 import { useLanguage } from '../context/LanguageContext'
-import { fetchAlerts, resolveAlert, resolveAllAlerts, deleteAlert } from '../services/alerts'
+import { fetchAlerts, fetchAlertHistorySummary, resolveAlert, resolveAllAlerts, deleteAlert } from '../services/alerts'
 
 const PARAM_LABELS = {
   temperature: 'Temperature',
@@ -17,7 +17,9 @@ const PARAM_LABELS = {
 
 function alertTitle(alert) {
   const param = alert?.parameter || 'sensor'
-  const label = PARAM_LABELS[param] || param
+  const label = param === 'sensor_offline' && String(alert?.message || '').startsWith('Historical sensor data gap:')
+    ? 'Sensor data gap'
+    : PARAM_LABELS[param] || param
   const sev = (alert?.severity || 'warning').toUpperCase()
   return `${sev} · ${label}`
 }
@@ -28,6 +30,8 @@ const Alert = () => {
   const privileges = usePrivileges()
   const { t } = useLanguage()
   const [alerts, setAlerts] = useState([])
+  const [filter, setFilter] = useState('all')
+  const [alertStats, setAlertStats] = useState({ all: 0, unread: 0, read: 0, critical: 0, warning: 0, unread_critical: 0, unread_warning: 0 })
   const [loadError, setLoadError] = useState('')
 
   // Pagination
@@ -38,7 +42,9 @@ const Alert = () => {
   // Fetch alerts from backend (paginated)
   const loadAlerts = async (page = 1) => {
     try {
-      const data = await fetchAlerts(page, ALERTS_PER_PAGE)
+      const data = await fetchAlerts(page, ALERTS_PER_PAGE, filter)
+      const stats = await fetchAlertHistorySummary().catch(() => null)
+      if (stats) setAlertStats(stats)
       setLoadError('')
       const results = Array.isArray(data.results) ? data.results : []
       setTotalCount(data.count || 0)
@@ -105,18 +111,15 @@ const Alert = () => {
     refresh()
     const interval = setInterval(refresh, 10_000)
     return () => clearInterval(interval)
-  }, [currentPage])
+  }, [currentPage, filter])
 
-  const [filter, setFilter] = useState('all')
   const [pendingDelete, setPendingDelete] = useState(null)
   const [deleting, setDeleting] = useState(false)
 
   const handleMarkAsRead = async (id) => {
     try {
       await resolveAlert(id)
-      setAlerts(alerts.map(alert =>
-        alert.id === id ? { ...alert, isRead: true } : alert
-      ))
+      await loadAlerts(currentPage)
       window.dispatchEvent(new Event('alerts-changed'))
     } catch (error) {
       console.error('Failed to resolve alert:', error)
@@ -127,8 +130,7 @@ const Alert = () => {
     setDeleting(true)
     try {
       await deleteAlert(id)
-      setAlerts((prev) => prev.filter((alert) => alert.id !== id))
-      setTotalCount((count) => Math.max(0, count - 1))
+      await loadAlerts(currentPage)
       setPendingDelete(null)
       window.dispatchEvent(new Event('alerts-changed'))
     } catch (error) {
@@ -149,25 +151,19 @@ const Alert = () => {
   const handleMarkAllAsRead = async () => {
     try {
       await resolveAllAlerts()
-      setAlerts(alerts.map(alert => ({ ...alert, isRead: true })))
+      await loadAlerts(currentPage)
       window.dispatchEvent(new Event('alerts-changed'))
     } catch (error) {
       console.error('Failed to resolve all alerts:', error)
     }
   }
 
-  const filteredAlerts = alerts.filter(alert => {
-    if (filter === 'all') return true
-    if (filter === 'unread') return !alert.isRead
-    return alert.type === filter
-  })
-
-  const unreadCount = alerts.filter(alert => !alert.isRead).length
-  // Counts include acknowledged items of that severity so Critical/Warning tabs match the list
-  const criticalCount = alerts.filter(alert => alert.type === 'critical').length
-  const warningCount = alerts.filter(alert => alert.type === 'warning').length
-  const unreadCritical = alerts.filter(alert => alert.type === 'critical' && !alert.isRead).length
-  const unreadWarning = alerts.filter(alert => alert.type === 'warning' && !alert.isRead).length
+  const filteredAlerts = alerts
+  const unreadCount = alertStats.unread
+  const criticalCount = alertStats.critical
+  const warningCount = alertStats.warning
+  const unreadCritical = alertStats.unread_critical
+  const unreadWarning = alertStats.unread_warning
 
   return (
     <div className="p-6">
@@ -225,9 +221,9 @@ const Alert = () => {
               </div>
               <div>
                 <div className="text-2xl font-bold text-emerald-300">
-                  {alerts.filter(alert => alert.type === 'safe' && !alert.isRead).length}
+                  {alertStats.read}
                 </div>
-                <div className="text-sm text-cyan-200/70">{t('safeStatus')}</div>
+                <div className="text-sm text-cyan-200/70">Read alerts</div>
               </div>
             </div>
           </div>
@@ -238,14 +234,15 @@ const Alert = () => {
       <div className="card mb-6">
         <div className="flex space-x-4">
           {[
-            { value: 'all', label: t('allAlerts'), count: alerts.length },
+            { value: 'all', label: t('allAlerts'), count: alertStats.all },
             { value: 'unread', label: t('unread'), count: unreadCount },
+            { value: 'read', label: 'Read', count: alertStats.read },
             { value: 'critical', label: t('critical'), count: criticalCount },
             { value: 'warning', label: t('warning'), count: warningCount }
           ].map((filterOption) => (
             <button
               key={filterOption.value}
-              onClick={() => setFilter(filterOption.value)}
+              onClick={() => { setCurrentPage(1); setFilter(filterOption.value) }}
               className={`px-4 py-2 rounded-lg font-medium transition-colors ${filter === filterOption.value
                 ? 'bg-primary-600 text-white'
                 : 'bg-gray-200 text-gray-700 hover:bg-gray-300'

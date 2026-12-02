@@ -37,7 +37,7 @@ const AlertCard = ({ title, message, type, timestamp, isRead, onMarkAsRead, onDi
         <div className="flex items-start space-x-3">
           <span className="text-2xl">{iconClasses[type]}</span>
           <div className="flex-1">
-            <h3 className="font-semibold text-lg mb-1">{title}</h3>
+            <h3 className="font-semibold text-lg mb-1">{title} {isRead && <span className="ml-2 text-xs font-medium text-cyan-200/70">Read</span>}</h3>
             <p className="text-sm mb-2">{formatStoredAlertAge(message)}</p>
             <p className="text-xs opacity-75">{timestamp}</p>
           </div>
@@ -55,7 +55,7 @@ const AlertCard = ({ title, message, type, timestamp, isRead, onMarkAsRead, onDi
             onClick={onDismiss}
             size="md"
             variant="default"
-  q           title="Delete"
+            title="Delete"
           />}
         </div>
       </div>

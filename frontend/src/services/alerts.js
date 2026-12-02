@@ -1,8 +1,12 @@
 import { authService } from './auth'
 import API_BASE from './apiConfig'
 
-export async function fetchAlerts(page = 1, pageSize = 20) {
-  const response = await authService.apiCall(`${API_BASE}/alerts/?page=${page}&page_size=${pageSize}`)
+export async function fetchAlerts(page = 1, pageSize = 20, filter = 'all') {
+  const params = new URLSearchParams({ page, page_size: pageSize })
+  if (filter === 'unread') params.set('read', 'false')
+  if (filter === 'read') params.set('read', 'true')
+  if (filter === 'critical' || filter === 'warning') params.set('severity', filter)
+  const response = await authService.apiCall(`${API_BASE}/alerts/?${params}`)
   if (response && typeof response.json === 'function') {
     const contentType = response.headers?.get('content-type') || ''
     if (!contentType.includes('application/json')) throw new Error(`Alerts API returned HTTP ${response.status} instead of JSON`)
@@ -16,6 +20,15 @@ export async function fetchAlerts(page = 1, pageSize = 20) {
   if (data && typeof data === 'object' && 'results' in data) return data
   if (Array.isArray(data)) return { count: data.length, results: data, next: null, previous: null }
   throw new Error('Could not load alerts from the server')
+}
+
+export async function fetchAlertHistorySummary() {
+  const response = await authService.apiCall(`${API_BASE}/alerts/history_summary/`)
+  if (response && typeof response.json === 'function') {
+    if (!response.ok) throw new Error(`Alert counts failed (${response.status})`)
+    return response.json()
+  }
+  return response?.data || {}
 }
 
 export async function fetchUnresolvedAlerts() {

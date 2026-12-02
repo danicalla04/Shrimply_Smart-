@@ -168,7 +168,7 @@ h1, h2, .aq-display {
   background: linear-gradient(180deg, rgba(12, 40, 32, 0.48), rgba(10, 16, 28, 0.58));
 }
 .alert-card.is-read {
-  opacity: 0.62;
+  opacity: 1;
 }
 
 .aq-modal-backdrop {

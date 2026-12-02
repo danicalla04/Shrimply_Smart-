@@ -734,12 +734,38 @@ class AlertViewSet(viewsets.ModelViewSet):
                     _maybe_alert_feeder_capacity_low(feeder)
         except Exception:
             logger.exception('Feeder level alert check failed; returning stored alert history')
-        return super().get_queryset()
+        queryset = super().get_queryset()
+        if self.action == 'list':
+            severity = self.request.query_params.get('severity')
+            if severity == 'critical':
+                queryset = queryset.filter(severity__in=['critical', 'high'])
+            elif severity == 'warning':
+                queryset = queryset.filter(severity__in=['warning', 'low'])
+            if self.request.query_params.get('read') == 'true':
+                queryset = queryset.filter(resolved=True)
+            elif self.request.query_params.get('read') == 'false':
+                queryset = queryset.filter(resolved=False)
+        return queryset
 
     queryset = Alert.objects.all()
     serializer_class = AlertSerializer
     permission_classes = [IsAuthenticated, AccountPrivileges]
     pagination_class = StandardPagination
+
+    @action(detail=False, methods=['get'])
+    def history_summary(self, request):
+        """Counts across all saved alerts, independent of the current page."""
+        self.get_queryset()
+        alerts = Alert.objects.all()
+        return Response({
+            'all': alerts.count(),
+            'unread': alerts.filter(resolved=False).count(),
+            'read': alerts.filter(resolved=True).count(),
+            'critical': alerts.filter(severity__in=['critical', 'high']).count(),
+            'warning': alerts.filter(severity__in=['warning', 'low']).count(),
+            'unread_critical': alerts.filter(resolved=False, severity__in=['critical', 'high']).count(),
+            'unread_warning': alerts.filter(resolved=False, severity__in=['warning', 'low']).count(),
+        })
 
     @action(detail=False, methods=['get'])
     def unresolved(self, request):
