@@ -1212,13 +1212,34 @@ class ConnectionAlertRecoveryTests(APITestCase):
                      max_warnings=5, apply=True, stdout=output)
 
         self.assertEqual(Alert.objects.count(), 2)
-        gap = Alert.objects.get(message__startswith='Historical sensor data gap:')
+        gap = Alert.objects.get(message__startswith='Historical sensor disconnection:')
         warning = Alert.objects.get(message__startswith='Historical threshold warning:')
         self.assertEqual(gap.timestamp, first + timedelta(minutes=30))
         self.assertEqual(warning.timestamp, second)
         self.assertTrue(gap.resolved and warning.resolved)
         self.assertFalse(gap.email_sent or warning.email_sent)
-        self.assertIn('unconfirmed', gap.message)
+        self.assertEqual(gap.severity, 'critical')
+        self.assertIn('readings stopped reaching the system', gap.message)
+
+    def test_previous_read_gap_becomes_critical_outage_without_changing_its_time(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from .models import Alert
+
+        gap = Alert.objects.create(
+            parameter='sensor_offline', severity='warning', resolved=True,
+            message='Historical sensor data gap: no saved readings from 2026-11-30 22:32 to '
+                    '2026-12-02 16:40 (2528 minutes). Sensor disconnection is unconfirmed.',
+        )
+        original_time = gap.timestamp
+        call_command('backfill_sensor_alert_history', apply=True, stdout=StringIO())
+        gap.refresh_from_db()
+        self.assertEqual(gap.timestamp, original_time)
+        self.assertEqual(gap.severity, 'critical')
+        self.assertTrue(gap.resolved)
+        self.assertIn('Historical sensor disconnection:', gap.message)
+        self.assertIn('Connection restored', gap.message)
+        self.assertEqual(Alert.objects.count(), 1)
 
     def test_saved_alerts_remain_readable_if_reconciliation_fails(self):
         from unittest.mock import patch

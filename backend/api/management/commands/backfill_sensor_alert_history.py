@@ -1,8 +1,4 @@
-"""Reconstruct read alert history from saved sensor timestamps and values.
-
-These rows document historical evidence. They do not imply that a device was
-definitely disconnected during a gap and never send notifications.
-"""
+"""Reconstruct read sensor outage and warning history from saved readings."""
 
 import math
 from datetime import date, datetime, timedelta, time
@@ -15,13 +11,14 @@ from api.alert_service import AlertService
 from api.models import Alert, SensorReading, Threshold
 
 
-GAP_PREFIX = 'Historical sensor data gap:'
+OLD_GAP_PREFIX = 'Historical sensor data gap:'
+GAP_PREFIX = 'Historical sensor disconnection:'
 WARNING_PREFIX = 'Historical threshold warning:'
 PARAMETERS = ('temperature', 'ph', 'turbidity', 'tds')
 
 
 class Command(BaseCommand):
-    help = 'Preview or create read gap and yellow warning alerts from saved sensor readings.'
+    help = 'Preview or create read sensor outage and yellow warning alerts from saved readings.'
 
     def add_arguments(self, parser):
         parser.add_argument('--since', help='First date to inspect, YYYY-MM-DD')
@@ -54,13 +51,13 @@ class Command(BaseCommand):
                 gap_at = previous.timestamp + gap_limit
                 duration = round((reading.timestamp - previous.timestamp).total_seconds() / 60)
                 gap_events.append({
-                    'parameter': 'sensor_offline', 'severity': 'warning', 'timestamp': gap_at,
+                    'parameter': 'sensor_offline', 'severity': 'critical', 'timestamp': gap_at,
                     'value': None, 'threshold_min': None, 'threshold_max': None,
                     'message': (
-                        f'{GAP_PREFIX} no saved readings from '
+                        f'{GAP_PREFIX} sensor readings stopped reaching the system from '
                         f'{timezone.localtime(previous.timestamp):%Y-%m-%d %H:%M} to '
                         f'{timezone.localtime(reading.timestamp):%Y-%m-%d %H:%M} '
-                        f'({duration} minutes). Sensor disconnection is unconfirmed.'
+                        f'({duration} minutes). Connection restored when readings resumed.'
                     ),
                 })
             previous = reading
@@ -93,22 +90,32 @@ class Command(BaseCommand):
         existing = set(Alert.objects.filter(
             message__startswith=GAP_PREFIX,
         ).values_list('parameter', 'timestamp'))
+        old_gaps = list(Alert.objects.filter(message__startswith=OLD_GAP_PREFIX).values('id', 'parameter', 'timestamp', 'message'))
+        existing.update((row['parameter'], row['timestamp']) for row in old_gaps)
         existing.update(Alert.objects.filter(
             message__startswith=WARNING_PREFIX,
         ).values_list('parameter', 'timestamp'))
         new_events = [event for event in candidates if (event['parameter'], event['timestamp']) not in existing]
         self.stdout.write(
-            f'{reading_count} readings checked; {len(gap_events)} recorded data gaps; '
-            f'{len(warnings)} eligible yellow warnings; {len(new_events)} new read alerts.'
+            f'{reading_count} readings checked; {len(gap_events)} recorded outages; '
+            f'{len(warnings)} eligible yellow warnings; {len(new_events)} new read alerts; '
+            f'{len(old_gaps)} older gap alerts to update.'
         )
         if not options['apply']:
             self.stdout.write('Preview only. Add --apply to save these historical alerts.')
             return
 
         with transaction.atomic():
+            for old in old_gaps:
+                message = old['message'].replace(OLD_GAP_PREFIX, GAP_PREFIX, 1)
+                message = message.replace('no saved readings from', 'sensor readings stopped reaching the system from', 1)
+                message = message.replace('Sensor disconnection is unconfirmed.', 'Connection restored when readings resumed.', 1)
+                Alert.objects.filter(pk=old['id']).update(severity='critical', message=message)
             for event in new_events:
                 timestamp = event.pop('timestamp')
                 alert = Alert.objects.create(**event, resolved=True, email_sent=False)
                 # Alert.timestamp uses auto_now_add, so restore the event time after insert.
                 Alert.objects.filter(pk=alert.pk).update(timestamp=timestamp)
-        self.stdout.write(self.style.SUCCESS(f'Saved {len(new_events)} read historical alerts; no emails sent.'))
+        self.stdout.write(self.style.SUCCESS(
+            f'Saved {len(new_events)} read alerts and updated {len(old_gaps)} outages; no emails sent.'
+        ))

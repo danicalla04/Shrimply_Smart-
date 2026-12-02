@@ -17,9 +17,7 @@ const PARAM_LABELS = {
 
 function alertTitle(alert) {
   const param = alert?.parameter || 'sensor'
-  const label = param === 'sensor_offline' && String(alert?.message || '').startsWith('Historical sensor data gap:')
-    ? 'Sensor data gap'
-    : PARAM_LABELS[param] || param
+  const label = PARAM_LABELS[param] || param
   const sev = (alert?.severity || 'warning').toUpperCase()
   return `${sev} · ${label}`
 }
