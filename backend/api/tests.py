@@ -105,6 +105,38 @@ class FeedRecommendationSeasonDataTests(APITestCase):
 
 
 class SourceBackedAnalyticsTests(APITestCase):
+    def test_report_email_includes_printable_pdf(self):
+        from datetime import datetime
+        from django.core import mail
+        from django.test import override_settings
+        from django.utils import timezone
+        from .models import Report
+        from .views_reports import _email_report
+
+        now = timezone.make_aware(datetime(2026, 10, 1, 8))
+        report = Report(
+            title='Batch 16 seasonal report', report_type='seasonal',
+            start_date=now, end_date=now,
+            summary={
+                'season': {'name': 'Batch 16', 'is_active': True},
+                'daily_rows': [{'date': f'2026-10-{day % 30 + 1:02d}',
+                                'feed_kg': 5, 'avg_temperature': 29.4,
+                                'avg_ph': 7.8} for day in range(80)],
+                'totals': {'total_feed_kg': 5},
+            },
+            insights=[{'parameter': 'temperature', 'message': 'Within range.'}],
+        )
+        with override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend'):
+            _email_report(report, 'recipient@example.com')
+
+        self.assertEqual(len(mail.outbox), 1)
+        attachments = mail.outbox[0].attachments
+        pdfs = [item for item in attachments if item[0].endswith('.pdf')]
+        self.assertEqual(len(pdfs), 1)
+        self.assertEqual(pdfs[0][2], 'application/pdf')
+        self.assertTrue(pdfs[0][1].startswith(b'%PDF-'))
+        self.assertGreater(len(pdfs[0][1]), 1000)
+
     def test_season_excel_contains_overview_charts_and_record_sheets(self):
         from io import BytesIO
         from datetime import datetime

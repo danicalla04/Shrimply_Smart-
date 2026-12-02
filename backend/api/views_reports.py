@@ -1040,9 +1040,10 @@ def _report_xlsx_bytes(report, summary):
 
 
 def _email_report(report, email):
-    """Send HTML email of the generated report, with Excel plus CSV attachments."""
+    """Send the report by email with a print-ready PDF and data attachments."""
     from django.core.mail import EmailMessage
     from django.conf import settings as django_settings
+    from .report_pdf import build_report_pdf
 
     if not email or '@' not in email:
         raise ValueError(f'Invalid email address: {email}')
@@ -1172,6 +1173,12 @@ def _email_report(report, email):
         msg.content_subtype = 'html'
 
         season_name = _safe_filename(season.get('name') or report.title)
+        pdf_name = f'{season_name}_{start_label}_to_{end_label}.pdf' if start_label else f'{season_name}.pdf'
+        msg.attach(
+            pdf_name,
+            build_report_pdf(report, summary, insights, _email_sensor_rows(summary)),
+            'application/pdf',
+        )
         if daily:
             daily_headers = [
                 ('date', 'Date'),
