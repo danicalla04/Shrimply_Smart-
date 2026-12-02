@@ -50,12 +50,12 @@ def read_csv_sensor_rows(path=CSV_SENSOR_PATH):
     return rows
 
 
-def import_due_csv_sensor_rows(rows, now=None):
-    """Insert due readings once; leave any real sensor row at the same time intact."""
+def import_due_csv_sensor_rows(rows, now=None, start_after=None):
+    """Insert due readings once, optionally skipping an excluded earlier period."""
     now = now or timezone.now()
-    due = [row for row in rows if row[0] <= now]
+    due = [row for row in rows if row[0] <= now and (start_after is None or row[0] > start_after)]
     if not due:
-        return 0, len(rows)
+        return 0, sum(row[0] > now for row in rows)
     existing = set(SensorReading.objects.filter(
         timestamp__gte=due[0][0], timestamp__lte=due[-1][0],
     ).values_list('timestamp', flat=True))
