@@ -209,18 +209,25 @@ export const exportSeasonalExcel = async (report) => {
   const filename = `seasonal_report_${seasonName}_${start}_to_${end}.xlsx`;
 
   if (report?.id) {
-    const response = await authAxios.get(`${API_URL}/reports/${report.id}/export_excel/`, {
-      responseType: 'blob',
-    });
-    const url = URL.createObjectURL(response.data);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return filename;
+    try {
+      const response = await authAxios.get(`${API_URL}/reports/${report.id}/export_excel/`, {
+        responseType: 'blob',
+      });
+      if (!String(response.headers['content-type'] || '').includes('spreadsheetml.sheet')) {
+        throw new Error('The server did not return an Excel workbook');
+      }
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      return filename;
+    } catch (error) {
+      console.warn('Server Excel export failed; creating the workbook in the browser:', error);
+    }
   }
 
   const headers = [
