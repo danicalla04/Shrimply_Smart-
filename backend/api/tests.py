@@ -1142,6 +1142,15 @@ class ConnectionAlertRecoveryTests(APITestCase):
         from .models import Alert
         return Alert.objects.create(parameter=parameter, severity='critical', value=value, message='Disconnected')
 
+    def test_saved_alerts_remain_readable_if_reconciliation_fails(self):
+        from unittest.mock import patch
+        saved = self.alert('ph', value=9)
+        with patch('api.views.AlertService.recover_alerts', side_effect=RuntimeError('telemetry failed')):
+            response = self.client.get('/api/alerts/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['id'], saved.id)
+
     def test_fresh_sensor_packet_marks_only_recovered_disconnects_read(self):
         from .models import Alert, SensorReading
         offline = self.alert('sensor_offline')

@@ -713,16 +713,19 @@ class SensorCalibrationViewSet(viewsets.ModelViewSet):
 class AlertViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         # PHP inserts bypass Django signals; reconcile before displaying alert history.
-        feeder = Feeder.objects.first()
-        AlertService.recover_alerts(
-            sensor_reading=SensorReading.objects.first(),
-            feeder_telemetry=FeederTelemetry.objects.first(),
-            feeder=feeder,
-        )
-        if fresh_hopper_percent() is not None:
-            AlertService.check_feeder_level()
-        elif feeder is not None and not Alert.objects.filter(parameter='feeder_capacity', resolved=False).exists():
-            _maybe_alert_feeder_capacity_low(feeder)
+        try:
+            feeder = Feeder.objects.first()
+            AlertService.recover_alerts(
+                sensor_reading=SensorReading.objects.first(),
+                feeder_telemetry=FeederTelemetry.objects.first(),
+                feeder=feeder,
+            )
+            if fresh_hopper_percent() is not None:
+                AlertService.check_feeder_level()
+            elif feeder is not None and not Alert.objects.filter(parameter='feeder_capacity', resolved=False).exists():
+                _maybe_alert_feeder_capacity_low(feeder)
+        except Exception:
+            logger.exception('Alert reconciliation failed; returning stored alert history')
         return super().get_queryset()
 
     queryset = Alert.objects.all()
