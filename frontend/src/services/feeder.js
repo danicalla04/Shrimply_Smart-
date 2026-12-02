@@ -98,7 +98,13 @@ export async function applyMlTodayFeed(plan) {
     body: JSON.stringify(plan ? { plan } : {}),
   })
   if (response && typeof response.json === 'function') {
-    return await response.json()
+    const contentType = response.headers?.get('content-type') || ''
+    if (!contentType.includes('application/json')) {
+      throw new Error(`Could not save feed plan: server returned HTTP ${response.status} instead of API data`)
+    }
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error || 'Could not save feed plan')
+    return data
   }
   return response
 }
@@ -238,7 +244,7 @@ export async function fetchSmartRecommendations() {
 }
 
 // Utility function to normalize backend data to frontend format
-function normalizeFeederData(data) {
+export function normalizeFeederData(data) {
   if (!data) return DEFAULT_FEEDER_STATE
 
   return {

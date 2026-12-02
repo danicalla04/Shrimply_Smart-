@@ -18,7 +18,8 @@ import {
   refillFeeder,
   fetchFeedingHistory,
   fetchMlFeedRecommendation,
-  applyMlTodayFeed
+  applyMlTodayFeed,
+  normalizeFeederData
 } from '../services/feeder';
 import { wemosApi } from '../services/wemos';
 import { commandFeedProgress } from '../services/feedingProgress';
@@ -529,12 +530,10 @@ export default function Feeding() {
       }
       const plan = res.today_feed_plan || res.todayFeedPlan;
       setTodayPlan(plan);
-      const [feederState, history] = await Promise.all([
-        fetchFeederState(),
-        fetchFeedingHistory(20),
-      ]);
-      setState(feederState);
-      applyFeedingHistory(history);
+      if (res.feeder) setState(normalizeFeederData(res.feeder));
+      // The POST already saved the plan. A later history refresh must not
+      // turn that successful save into an error message.
+      fetchFeedingHistory(20).then(applyFeedingHistory).catch(console.error);
       flash("Saved as today's feed plan", 'success');
       return plan;
     } catch (e) {
@@ -1330,16 +1329,16 @@ export default function Feeding() {
                     <div className="p-3 bg-white rounded-xl border border-emerald-100">
                       <div className="text-xs text-slate-500 uppercase">Total today</div>
                       <div className="text-2xl font-bold text-emerald-700">{mlRec.total_kg} kg</div>
-                      {mlRec.base_total_kg != null && (
-                        <div className="text-[11px] text-slate-400">Model baseline: {mlRec.base_total_kg} kg before growth adjustment</div>
-                      )}
+                      {mlRec.recommendation_source === 'recent_batch_records'
+                        ? <div className="text-[11px] text-amber-700">From recent batch feeding records</div>
+                        : mlRec.base_total_kg != null && <div className="text-[11px] text-slate-400">Model baseline: {mlRec.base_total_kg} kg before growth adjustment</div>}
                     </div>
                     <div className="p-3 bg-white rounded-xl border border-emerald-100">
                       <div className="text-xs text-slate-500 uppercase">DOC</div>
                       <div className="text-2xl font-bold text-slate-800">{mlRec.doc}</div>
                     </div>
                     <div className="p-3 bg-white rounded-xl border border-emerald-100">
-                      <div className="text-xs text-slate-500 uppercase">Model growth scale</div>
+                      <div className="text-xs text-slate-500 uppercase">Model growth scale {mlRec.recommendation_source === 'recent_batch_records' ? '(not used for final total)' : ''}</div>
                       <div className="text-2xl font-bold text-slate-800">{Math.round((mlRec.growth_scale || 1) * 100)}%</div>
                       <div className="text-[11px] text-slate-500">
                         {mlRec.growth?.shrimp_count != null ? `${Number(mlRec.growth.shrimp_count).toLocaleString()} pcs` : '—'}
@@ -1356,8 +1355,9 @@ export default function Feeding() {
                   </div>
                   {mlRec.recommendation_source === 'recent_batch_records' && (
                     <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                      Based on {mlRec.recent_batch_feed?.days} complete {mlRec.season?.name || 'batch'} feed days
-                      {' '}through {mlRec.recent_batch_feed?.latest_date}; the model estimate differed substantially.
+                      The model estimate was about {Math.round(Number(mlRec.base_total_kg || 0) * Number(mlRec.combined_scale || 1) * 100) / 100} kg.
+                      {' '}The final {mlRec.total_kg} kg plan follows {mlRec.recent_batch_feed?.days} complete {mlRec.season?.name || 'batch'} feed days
+                      {' '}through {mlRec.recent_batch_feed?.latest_date}, because the estimates differed substantially.
                       {' '}These are recorded amounts, not measured feed delivered. Review before applying.
                     </div>
                   )}
@@ -1366,9 +1366,12 @@ export default function Feeding() {
                       Using batch shrimp data: count={mlRec.season?.stocks ?? mlRec.growth?.shrimp_count} ·
                       ABW={mlRec.season?.abw_g ?? mlRec.growth?.abw_g} g ·
                       model scale {Math.round((mlRec.combined_scale || 1) * 100)}%
-                      {mlRec.total_grams != null ? ` · ≈ ${mlRec.total_grams.toLocaleString()} g/day` : ''}
+                      {mlRec.recommendation_source !== 'recent_batch_records' && mlRec.total_grams != null ? ` · ≈ ${mlRec.total_grams.toLocaleString()} g/day` : ''}
                     </div>
                   )}
+                  <div className="text-xs text-slate-600">
+                    The five portions total {Math.round(Object.values(mlRec.slots_kg || {}).reduce((sum, kg) => sum + Number(kg || 0), 0) * 100) / 100} kg.
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     {Object.entries(mlRec.slots_kg || {}).map(([time, kg]) => (
                       <button
