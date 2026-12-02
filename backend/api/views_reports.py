@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
+from django.http import HttpResponse
 from django.utils import timezone
 from django.db.models import Avg, Min, Max, Count
 from datetime import date, datetime, time, timedelta
@@ -17,6 +18,7 @@ from .models import (
 )
 from .serializers import ReportSerializer, HarvestEntrySerializer
 from .season_datasets import build_dataset_daily_rows, load_harvest_record
+from .season_report_weather import afternoon_weather
 from .season_growth_forecast import build_season_growth_forecast
 
 logger = logging.getLogger(__name__)
@@ -516,6 +518,17 @@ def _build_season_daily_rows(start, end, season, weather_by_date):
     # --- Dataset files (primary for historical seasons) ---
     dataset_rows, meta = build_dataset_daily_rows(start_d, end_d)
     by_day = {r['date']: dict(r) for r in dataset_rows}
+    historical_weather = afternoon_weather(start_d, min(end_d, timezone.localdate()))
+    for key, weather in historical_weather.items():
+        base = by_day.setdefault(key, {'date': key})
+        base.update({
+            'weather_temperature': weather['temperature'],
+            'weather_condition': weather['condition'],
+            'weather_precipitation_mm': weather['precipitation'],
+            'weather_humidity': weather['humidity'],
+            'weather_source': weather['source'],
+            'weather_window': weather['window'],
+        })
 
     # Ponds and Analytics use SeasonDataset. The older file-based dataset may
     # be absent on the server, so merge the same imported records here too.
@@ -552,6 +565,12 @@ def _build_season_daily_rows(start, end, season, weather_by_date):
             base = by_day.setdefault(key, {'date': key})
             if sample.get('abw_g') is not None:
                 base['avg_weight_grams'] = float(sample['abw_g'])
+            try:
+                adg = float(sample.get('adg_g_day'))
+            except (TypeError, ValueError):
+                adg = None
+            if adg is not None and 0 <= adg <= 2:
+                base['avg_daily_gain_g'] = adg
             if sample.get('shrimp_count') is not None:
                 base['shrimp_count'] = int(sample['shrimp_count'])
 
@@ -661,6 +680,15 @@ def _build_season_daily_rows(start, end, season, weather_by_date):
             if base.get('avg_weight_grams') is None:
                 base['avg_weight_grams'] = g.get('avg_weight_grams')
 
+        # The season count is a saved snapshot, not a measurement for every day.
+        if base.get('shrimp_count') is None and season is not None:
+            snapshot = season.current_shrimp_quantity or season.initial_shrimp_quantity
+            if snapshot:
+                base['shrimp_count'] = int(snapshot)
+                base['shrimp_count_source'] = 'Latest saved season count (snapshot)'
+        elif base.get('shrimp_count') is not None:
+            base['shrimp_count_source'] = 'Dated growth metric or source record'
+
         has_any = any([
             base.get('avg_temperature') is not None,
             base.get('avg_ph') is not None,
@@ -691,6 +719,14 @@ def _build_season_daily_rows(start, end, season, weather_by_date):
             'harvest_kg': base.get('harvest_kg'),
             'shrimp_count': base.get('shrimp_count'),
             'avg_weight_grams': base.get('avg_weight_grams'),
+            'avg_daily_gain_g': base.get('avg_daily_gain_g'),
+            'shrimp_count_source': base.get('shrimp_count_source'),
+            'weather_source': base.get('weather_source') or (
+                'Daily weather record' if base.get('weather_temperature') is not None else None
+            ),
+            'weather_window': base.get('weather_window') or (
+                'Daily value' if base.get('weather_temperature') is not None else None
+            ),
         })
 
     # stash source meta on first row via logger
@@ -798,13 +834,17 @@ def _report_xlsx_bytes(report, summary):
 
     daily_headers = [
         ('date', 'Date'),
-        ('shrimp_count', 'Shrimp qty'),
+        ('shrimp_count', 'Shrimp qty (saved pcs)'),
+        ('shrimp_count_source', 'Shrimp qty source'),
         ('avg_weight_grams', 'Avg wt (g)'),
+        ('avg_daily_gain_g', 'ADG (g/day)'),
         ('avg_temperature', 'Avg Temperature (°C)'),
         ('avg_ph', 'Avg pH'),
         ('avg_turbidity', 'Avg Turbidity (NTU)'),
         ('avg_tds', 'Avg TDS (ppm)'),
         ('weather_temperature', 'Weather Temp (°C)'),
+        ('weather_window', 'Weather time window'),
+        ('weather_source', 'Weather source'),
         ('weather_condition', 'Weather Condition'),
         ('weather_precipitation_mm', 'Precipitation (mm)'),
         ('weather_humidity', 'Humidity (%)'),
@@ -835,15 +875,18 @@ def _report_xlsx_bytes(report, summary):
         ws.append([h[1] for h in daily_headers])
         for row in daily:
             ws.append([row.get(k) for k, _ in daily_headers])
-        ws.append([
-            'TOTAL', '', '',
-            totals.get('avg_temperature'), totals.get('avg_ph'),
-            totals.get('avg_turbidity'), totals.get('avg_tds'),
-            totals.get('avg_weather_temperature'), '', '', '',
-            totals.get('total_feed_kg') or totals.get('total_feed_grams'),
-            totals.get('total_feed_events'),
-            totals.get('total_harvest_kg'),
-        ])
+        total_values = {
+            'date': 'TOTAL / AVERAGE',
+            'avg_temperature': totals.get('avg_temperature'),
+            'avg_ph': totals.get('avg_ph'),
+            'avg_turbidity': totals.get('avg_turbidity'),
+            'avg_tds': totals.get('avg_tds'),
+            'weather_temperature': totals.get('avg_weather_temperature'),
+            'feed_kg': totals.get('total_feed_kg') or totals.get('total_feed_grams'),
+            'feed_events': totals.get('total_feed_events'),
+            'harvest_kg': totals.get('total_harvest_kg'),
+        }
+        ws.append([total_values.get(key) for key, _ in daily_headers])
         _autosize(ws)
 
         ws2 = wb.create_sheet('Overview')
@@ -863,7 +906,86 @@ def _report_xlsx_bytes(report, summary):
         ]
         for pair in overview:
             ws2.append(pair)
+        ws2.append(['Shrimp count note', 'Daily values use the latest saved season count when no dated count exists.'])
+        ws2.append(['ADG note', 'Only accepted dated sampling values up to 2 g/day are included.'])
+        ws2.append(['Weather note', 'Historical hourly values average 13:00-16:00 Philippine time; each daily row shows its source.'])
         _autosize(ws2)
+
+        source = summary.get('source_records') or {}
+        source_sheets = [
+            ('Batch Records', 'all_records', [
+                ('date', 'Date'), ('doc', 'DOC'), ('06:00_kg', '06:00 kg'),
+                ('09:30_kg', '09:30 kg'), ('13:00_kg', '13:00 kg'),
+                ('16:30_kg', '16:30 kg'), ('19:00_kg', '19:00 kg'),
+                ('total_feed_kg', 'Total feed kg'), ('ammonia', 'Ammonia'),
+                ('salinity_am', 'Salinity AM'), ('salinity_pm', 'Salinity PM'),
+                ('temperature_am_c', 'Temp AM °C'), ('temperature_pm_c', 'Temp PM °C'),
+                ('ph_am', 'pH AM'), ('ph_pm', 'pH PM'), ('dissolved_oxygen', 'D.O.'),
+                ('alkalinity', 'Alkalinity'), ('abw_g', 'ABW g'),
+                ('remarks', 'Remarks'), ('review', 'Review'), ('source_file', 'Source'),
+            ]),
+            ('Feeding Records', 'feeding_days', [
+                ('date', 'Date'), ('doc', 'DOC'), ('06:00_kg', '06:00 kg'),
+                ('09:30_kg', '09:30 kg'), ('13:00_kg', '13:00 kg'),
+                ('16:30_kg', '16:30 kg'), ('19:00_kg', '19:00 kg'),
+                ('total_feed_kg', 'Total feed kg'), ('quality_flags', 'Review'),
+            ]),
+            ('Shrimp Sampling', 'sampling_rows', [
+                ('sample_date', 'Date'), ('doc', 'DOC'), ('abw_g', 'ABW g'),
+                ('adg_g_day', 'ADG g/day'), ('biomass_kg', 'Biomass kg'),
+                ('total_feed_kg', 'Total feed kg'), ('avg_daily_feed_kg', 'Avg daily feed kg'),
+                ('date_status', 'Date status'), ('notes', 'Notes'), ('quality_flags', 'Review'),
+            ]),
+            ('Production Costs', 'cost_rows', [
+                ('source_date', 'Date'), ('cost_item', 'Item'), ('cost_quantity', 'Quantity'),
+                ('cost_unit_price', 'Unit price'), ('cost_amount_php', 'Amount PHP'),
+                ('source_file', 'Source'),
+            ]),
+        ]
+        for title, key, columns in source_sheets:
+            records = source.get(key) or []
+            if not records:
+                continue
+            sheet = wb.create_sheet(title)
+            sheet.append([label for _, label in columns])
+            for record in records:
+                sheet.append([
+                    '; '.join(map(str, value)) if isinstance(value := record.get(field), list)
+                    else value
+                    for field, _ in columns
+                ])
+            _autosize(sheet)
+
+        if len(daily) > 1:
+            from openpyxl.chart import LineChart, Reference
+
+            charts = wb.create_sheet('Charts')
+            chart_specs = [
+                ('Daily feed (kg)', 'feed_kg', 'A2'),
+                ('Shrimp weight (g)', 'avg_weight_grams', 'P2'),
+                ('Water temperature (°C)', 'avg_temperature', 'A19'),
+                ('Water pH', 'avg_ph', 'P19'),
+                ('Turbidity (NTU)', 'avg_turbidity', 'A36'),
+                ('TDS (ppm)', 'avg_tds', 'P36'),
+                ('Afternoon weather (°C)', 'weather_temperature', 'A53'),
+            ]
+            column_by_key = {key: index for index, (key, _) in enumerate(daily_headers, 1)}
+            for title, key, anchor in chart_specs:
+                if not any(row.get(key) is not None for row in daily):
+                    continue
+                chart = LineChart()
+                chart.title = title
+                chart.height = 8
+                chart.width = 14
+                chart.style = 13
+                chart.y_axis.title = title.split('(')[-1].rstrip(')') if '(' in title else title
+                chart.add_data(Reference(ws, min_col=column_by_key[key], min_row=1,
+                                         max_row=len(daily) + 1), titles_from_data=True)
+                chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=len(daily) + 1))
+                charts.add_chart(chart, anchor)
+            charts['A1'] = 'Recorded seasonal trends; blank dates have no recorded value.'
+
+        wb.active = wb.sheetnames.index('Overview')
 
         gf_table = gf.get('feature_table') or gf.get('feature_table_preview') or []
         if gf or gf_table:
@@ -892,6 +1014,25 @@ def _report_xlsx_bytes(report, summary):
                 d = sd.get(key) or {}
                 ws.append([label, d.get('avg'), d.get('min'), d.get('max')])
         _autosize(ws)
+
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    for sheet in wb.worksheets:
+        sheet.sheet_view.showGridLines = False
+        if sheet.title == 'Charts':
+            sheet['A1'].font = Font(bold=True, color='156082', size=12)
+            continue
+        sheet.freeze_panes = 'B2' if sheet.title != 'Overview' else 'B1'
+        if sheet.title != 'Overview' and sheet.max_row > 1:
+            sheet.auto_filter.ref = sheet.dimensions
+        for cell in sheet[1]:
+            cell.fill = PatternFill('solid', fgColor='0B2545')
+            cell.font = Font(bold=True, color='FFFFFF')
+            cell.alignment = Alignment(vertical='center', wrap_text=True)
+        sheet.row_dimensions[1].height = 28
+        if sheet.title == 'Overview':
+            sheet.column_dimensions['A'].width = 26
+            sheet.column_dimensions['B'].width = 88
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -1212,6 +1353,18 @@ class ReportViewSet(viewsets.ModelViewSet):
         report.save()
         _generate_report(report, request.user)
         return Response(ReportSerializer(report).data)
+
+    @action(detail=True, methods=['get'])
+    def export_excel(self, request, pk=None):
+        report = self.get_object()
+        summary = report.summary if isinstance(report.summary, dict) else {}
+        content = _report_xlsx_bytes(report, summary)
+        filename = re.sub(r'[^A-Za-z0-9_-]+', '_', report.title or 'seasonal_report')[:90]
+        response = HttpResponse(content, content_type=(
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        ))
+        response['Content-Disposition'] = f'attachment; filename="{filename}.xlsx"'
+        return response
 
     @action(detail=False, methods=['get'])
     def recent(self, request):

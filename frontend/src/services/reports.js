@@ -208,15 +208,34 @@ export const exportSeasonalExcel = async (report) => {
   const end = season.end_date || 'active';
   const filename = `seasonal_report_${seasonName}_${start}_to_${end}.xlsx`;
 
+  if (report?.id) {
+    const response = await authAxios.get(`${API_URL}/reports/${report.id}/export_excel/`, {
+      responseType: 'blob',
+    });
+    const url = URL.createObjectURL(response.data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return filename;
+  }
+
   const headers = [
     'Date',
-    'Shrimp Quantity (pcs)',
+    'Shrimp Quantity (saved pcs)',
+    'Shrimp Quantity Source',
     'Avg Weight (g)',
+    'Avg Daily Gain (g/day)',
     'Avg Temperature (°C)',
     'Avg pH',
     'Avg Turbidity (NTU)',
     'Avg TDS (ppm)',
     'Weather Temp (°C)',
+    'Weather Time Window',
+    'Weather Source',
     'Weather Condition',
     'Precipitation (mm)',
     'Humidity (%)',
@@ -228,12 +247,16 @@ export const exportSeasonalExcel = async (report) => {
   const rows = daily.map((r) => [
     cell(r.date),
     cell(r.shrimp_count),
+    cell(r.shrimp_count_source),
     cell(r.avg_weight_grams),
+    cell(r.avg_daily_gain_g),
     cell(r.avg_temperature),
     cell(r.avg_ph),
     cell(r.avg_turbidity),
     cell(r.avg_tds),
     cell(r.weather_temperature),
+    cell(r.weather_window),
+    cell(r.weather_source),
     cell(r.weather_condition),
     cell(r.weather_precipitation_mm),
     cell(r.weather_humidity),
@@ -243,22 +266,17 @@ export const exportSeasonalExcel = async (report) => {
   ]);
 
   // Totals row
-  rows.push([
-    'TOTAL',
-    '',
-    '',
-    cell(totals.avg_temperature),
-    cell(totals.avg_ph),
-    cell(totals.avg_turbidity),
-    cell(totals.avg_tds),
-    cell(totals.avg_weather_temperature),
-    '',
-    '',
-    '',
-    cell(totals.total_feed_kg ?? totals.total_feed_grams),
-    cell(totals.total_feed_events),
-    cell(totals.total_harvest_kg),
-  ]);
+  const totalRow = Array(headers.length).fill('');
+  totalRow[0] = 'TOTAL / AVERAGE';
+  totalRow[headers.indexOf('Avg Temperature (°C)')] = cell(totals.avg_temperature);
+  totalRow[headers.indexOf('Avg pH')] = cell(totals.avg_ph);
+  totalRow[headers.indexOf('Avg Turbidity (NTU)')] = cell(totals.avg_turbidity);
+  totalRow[headers.indexOf('Avg TDS (ppm)')] = cell(totals.avg_tds);
+  totalRow[headers.indexOf('Weather Temp (°C)')] = cell(totals.avg_weather_temperature);
+  totalRow[headers.indexOf('Feed Consumed (kg)')] = cell(totals.total_feed_kg ?? totals.total_feed_grams);
+  totalRow[headers.indexOf('Feed Events')] = cell(totals.total_feed_events);
+  totalRow[headers.indexOf('Harvest (kg)')] = cell(totals.total_harvest_kg);
+  rows.push(totalRow);
 
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   ws['!cols'] = headers.map((h) => ({ wch: Math.max(12, h.length + 2) }));
@@ -279,6 +297,9 @@ export const exportSeasonalExcel = async (report) => {
     ['Initial shrimp qty', season.initial_shrimp_quantity ?? ''],
     ['Current shrimp qty', season.current_shrimp_quantity ?? ''],
     ['Avg shrimp weight (g)', season.average_shrimp_weight_grams ?? ''],
+    ['Shrimp count note', 'Daily rows repeat the latest saved count when no dated count exists.'],
+    ['ADG note', 'Average daily gain appears on accepted sample dates only; outliers are excluded.'],
+    ['Weather note', 'Historical hourly API values average 1:00–4:00 PM Philippine time. Other sources are labeled per row.'],
   ];
   const ws2 = XLSX.utils.aoa_to_sheet(overview);
   ws2['!cols'] = [{ wch: 24 }, { wch: 28 }];

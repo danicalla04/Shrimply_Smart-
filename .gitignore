@@ -36,3 +36,7 @@ Thumbs.db
 Desktop.ini
 *.log
 *.tmp
+
+# Local browser session and nested checkout
+.local-run/
+capstone/

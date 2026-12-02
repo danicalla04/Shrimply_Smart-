@@ -105,6 +105,72 @@ class FeedRecommendationSeasonDataTests(APITestCase):
 
 
 class SourceBackedAnalyticsTests(APITestCase):
+    def test_season_excel_contains_overview_charts_and_record_sheets(self):
+        from io import BytesIO
+        from datetime import datetime
+        from openpyxl import load_workbook
+        from django.utils import timezone
+        from .models import Report
+        from .views_reports import _report_xlsx_bytes
+
+        now = timezone.make_aware(datetime(2026, 10, 1, 8))
+        report = Report(title='Batch 16', report_type='seasonal',
+                        start_date=now, end_date=now)
+        summary = {
+            'season': {'name': 'Batch 16', 'is_active': True,
+                       'current_shrimp_quantity': 700},
+            'daily_rows': [
+                {'date': '2026-10-01', 'shrimp_count': 700,
+                 'shrimp_count_source': 'Latest saved season count (snapshot)',
+                 'avg_weight_grams': 12, 'avg_daily_gain_g': 0.3,
+                 'feed_kg': 5, 'weather_temperature': 30,
+                 'weather_window': '13:00-16:00 Asia/Manila'},
+                {'date': '2026-10-02', 'feed_kg': 6, 'weather_temperature': 31},
+            ],
+            'totals': {'total_feed_kg': 11},
+            'source_records': {'feeding_days': [
+                {'date': '2026-10-01', 'total_feed_kg': 5},
+            ]},
+        }
+        workbook = load_workbook(BytesIO(_report_xlsx_bytes(report, summary)))
+        self.assertEqual(workbook.active.title, 'Overview')
+        self.assertIn('Feeding Records', workbook.sheetnames)
+        self.assertIn('Charts', workbook.sheetnames)
+        self.assertGreaterEqual(len(workbook['Charts']._charts), 2)
+        daily = workbook['Season Daily']
+        headers = [cell.value for cell in daily[1]]
+        self.assertEqual(daily.cell(2, headers.index('ADG (g/day)') + 1).value, 0.3)
+        self.assertEqual(daily.cell(2, headers.index('Shrimp qty (saved pcs)') + 1).value, 700)
+        report.summary = summary
+        report.save()
+        self.client.force_authenticate(User.objects.create_user('report_admin', is_staff=True))
+        response = self.client.get(f'/api/reports/{report.pk}/export_excel/')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('spreadsheetml.sheet', response['Content-Type'])
+
+    def test_afternoon_weather_averages_only_one_to_four_pm_hours(self):
+        from datetime import date
+        from unittest.mock import Mock, patch
+        from django.core.cache import cache
+        from .season_report_weather import afternoon_weather
+
+        cache.clear()
+        response = Mock()
+        response.json.return_value = {'hourly': {
+            'time': ['2026-10-01T12:00', '2026-10-01T13:00',
+                     '2026-10-01T14:00', '2026-10-01T15:00',
+                     '2026-10-01T16:00'],
+            'temperature_2m': [45, 28, 30, 32, 30],
+            'relative_humidity_2m': [20, 70, 72, 74, 76],
+            'precipitation': [9, 0, 0.5, 0, 0.5],
+            'weather_code': [0, 0, 0, 0, 0],
+        }}
+        with patch('requests.get', return_value=response):
+            weather = afternoon_weather(date(2026, 10, 1), date(2026, 10, 1))
+        self.assertEqual(weather['2026-10-01']['temperature'], 30)
+        self.assertEqual(weather['2026-10-01']['humidity'], 73)
+        self.assertEqual(weather['2026-10-01']['precipitation'], 1)
+
     def test_season_report_daily_rows_include_imported_feeding_and_sampling(self):
         from datetime import date, datetime, time
         from unittest.mock import patch
@@ -112,7 +178,8 @@ class SourceBackedAnalyticsTests(APITestCase):
         from .models import Season, SeasonDataset, SensorReading
         from .views_reports import _build_season_daily_rows
 
-        season = Season.objects.create(name='Batch 16', start_date=date(2026, 9, 18), is_active=True)
+        season = Season.objects.create(name='Batch 16', start_date=date(2026, 9, 18),
+                                       is_active=True, current_shrimp_quantity=700)
         SeasonDataset.objects.create(
             season=season, batch_number=16,
             feeding_days=[
@@ -122,7 +189,8 @@ class SourceBackedAnalyticsTests(APITestCase):
                  'quality_flags': 'date_disagrees_with_doc'},
             ],
             sampling_rows=[
-                {'sample_date': '2026-09-18', 'date_status': 'accepted', 'abw_g': 12},
+                {'sample_date': '2026-09-18', 'date_status': 'accepted',
+                 'abw_g': 12, 'adg_g_day': 0.3},
                 {'sample_date': '2026-09-20', 'date_status': 'source_date_conflicts_with_doc',
                  'abw_g': 30},
             ],
@@ -133,12 +201,22 @@ class SourceBackedAnalyticsTests(APITestCase):
         )
         start = timezone.make_aware(datetime.combine(date(2026, 9, 18), time.min))
         end = timezone.make_aware(datetime.combine(date(2026, 10, 2), time.max))
-        with patch('api.views_reports.build_dataset_daily_rows', return_value=([], {})):
+        with patch('api.views_reports.build_dataset_daily_rows', return_value=([], {})), \
+             patch('api.views_reports.afternoon_weather', return_value={
+                 '2026-09-18': {'temperature': 30, 'humidity': 75,
+                                'precipitation': 1.2, 'condition': 'Rain',
+                                'source': 'Open-Meteo historical hourly',
+                                'window': '13:00-16:00 Asia/Manila'},
+             }):
             rows = _build_season_daily_rows(start, end, season, {})
         by_date = {row['date']: row for row in rows}
         self.assertEqual(by_date['2026-09-18']['feed_kg'], 5)
         self.assertEqual(by_date['2026-09-18']['feed_events'], 2)
         self.assertEqual(by_date['2026-09-18']['avg_weight_grams'], 12)
+        self.assertEqual(by_date['2026-09-18']['avg_daily_gain_g'], 0.3)
+        self.assertEqual(by_date['2026-09-18']['shrimp_count'], 700)
+        self.assertEqual(by_date['2026-09-18']['weather_temperature'], 30)
+        self.assertEqual(by_date['2026-09-18']['weather_window'], '13:00-16:00 Asia/Manila')
         self.assertNotIn('2026-09-19', by_date)
         self.assertNotIn('2026-09-20', by_date)
         self.assertEqual(by_date['2026-10-01']['avg_temperature'], 29)
