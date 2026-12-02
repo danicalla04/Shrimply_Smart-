@@ -217,6 +217,15 @@ const Reports = () => {
     return reportsService.getReport(id)
   }
 
+  const reportForExport = async () => {
+    if (activeReport) return activeReport
+    const latest = reportHistory[0]
+    if (!latest) return null
+    const report = await loadFullReport(latest.id)
+    setActiveReport(report)
+    return report
+  }
+
   const exportExcelForReport = async (report) => {
     if (!report) {
       showToast('Generate a report first', 'error')
@@ -293,13 +302,13 @@ const Reports = () => {
 
   const handleExportExcel = async () => {
     try {
-      await exportExcelForReport(activeReport)
+      await exportExcelForReport(await reportForExport())
     } catch (error) { showToast('Export failed: ' + error.message, 'error') }
   }
 
   const handleGeneratePDF = async () => {
     try {
-      await exportPdfForReport(activeReport)
+      await exportPdfForReport(await reportForExport())
     } catch (error) { showToast('PDF generation failed: ' + error.message, 'error') }
   }
 
@@ -420,7 +429,7 @@ const Reports = () => {
   const insightColor = (type) => ({ critical: 'border-red-400 bg-red-50 text-red-700', warning: 'border-yellow-400 bg-yellow-50 text-yellow-700', info: 'border-blue-400 bg-blue-50 text-blue-700' }[type] || 'border-slate-400 bg-slate-50 text-slate-700')
   const insightIcon = (type) => ({ critical: '🔴', warning: '🟡', info: '🔵' }[type] || 'ℹ️')
 
-  const exportIdle = !activeReport
+  const exportIdle = !activeReport && reportHistory.length === 0
   const exportBtnBase = 'px-4 py-2.5 text-white rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm font-medium'
   const exportIdleClass = `${exportBtnBase} bg-cyan-600 hover:bg-cyan-700`
 
@@ -490,16 +499,16 @@ const Reports = () => {
               onClick={handleExportExcel}
               disabled={exportIdle}
               className={exportIdle ? exportIdleClass : `${exportBtnBase} bg-emerald-700 hover:bg-emerald-800`}
-              title={exportIdle ? 'Generate a report first' : 'Export the generated report as Excel'}
+              title={exportIdle ? 'Generate a report first' : 'Export the open report, or the latest saved report, as Excel'}
             >
               📊 {t('exportToExcel')}
             </button>
             <button onClick={handleGeneratePDF} disabled={exportIdle}
               className={exportIdle ? exportIdleClass : `${exportBtnBase} bg-rose-700 hover:bg-rose-800`}
-              title={exportIdle ? 'Generate a report first' : 'Export the generated report as PDF'}>
+              title={exportIdle ? 'Generate a report first' : 'Export the open report, or the latest saved report, as PDF'}>
               📄 {t('generatePDFReport')}
             </button>
-            <button onClick={() => { if (activeReport) openEmailModal(activeReport.id); else showToast('Generate a report first', 'error') }}
+            <button onClick={() => { const reportId = activeReport?.id || reportHistory[0]?.id; if (reportId) openEmailModal(reportId); else showToast('Generate a report first', 'error') }}
               disabled={exportIdle || !privileges.update}
               className={exportIdle ? exportIdleClass : `${exportBtnBase} bg-indigo-700 hover:bg-indigo-800`}
               title={exportIdle ? 'Generate a report first' : undefined}>
