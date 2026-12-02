@@ -530,7 +530,10 @@ export default function Feeding() {
       }
       const plan = res.today_feed_plan || res.todayFeedPlan;
       setTodayPlan(plan);
-      if (res.feeder) setState(normalizeFeederData(res.feeder));
+      if (res.feeder) {
+        setState(normalizeFeederData(res.feeder));
+        setFeederLoaded(true);
+      }
       // The POST already saved the plan. A later history refresh must not
       // turn that successful save into an error message.
       fetchFeedingHistory(20).then(applyFeedingHistory).catch(console.error);
@@ -546,8 +549,8 @@ export default function Feeding() {
   };
 
   // UI only supports interval + daily scheduling.
-  // If backend ever returns another value, default to interval.
-  const effectiveScheduleType = state.scheduleType === 'daily' ? 'daily' : 'interval';
+  // If backend ever returns another value, show daily scheduling by default.
+  const effectiveScheduleType = state.scheduleType === 'interval' ? 'interval' : 'daily';
 
   // Fetch schedule once (live telemetry uses WebSocket)
   const fetchWemosData = async () => {
@@ -746,7 +749,8 @@ export default function Feeding() {
       }
     } catch (error) {
       console.error('Failed to refresh feeder state:', error);
-      if (version === autoModeVersionRef.current) setFeederLoaded(false);
+      // Keep the last confirmed state; a transient read failure must not
+      // disable the switch after a successful update.
     }
   }, 30000);
 
@@ -1066,6 +1070,7 @@ export default function Feeding() {
                         try {
                           const updatedState = await toggleAutoFeeding(value);
                           setState(updatedState);
+                          setFeederLoaded(true);
                           flash(value ? 'Auto feeding on using the saved schedule' : 'Auto feeding off', 'success');
                         } catch (error) {
                           console.error('Failed to toggle auto feeding:', error);
@@ -1079,6 +1084,18 @@ export default function Feeding() {
                     />
                   </div>
                 </div>
+                {feederLoaded && effectiveScheduleType === 'daily' && state.dailySchedule?.length > 0 && (
+                  <div className="p-4 rounded-xl border border-slate-200 bg-white/60 text-slate-800">
+                    <div className="text-sm font-semibold mb-2">Saved daily feeding times</div>
+                    <div className="flex flex-wrap gap-2">
+                      {[...state.dailySchedule].sort().map((time) => (
+                        <span key={time} className="px-2 py-1 rounded-lg bg-slate-100 text-xs font-semibold">
+                          {formatScheduleClock(time)} · {gramsToKgInput(state.dailyPortionsGrams?.[time] ?? state.portionGrams)} kg
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {feederLoaded && autoFeedingOn && (
                   <div className={`p-4 bg-gradient-to-r ${feedOverdue ? 'from-amber-500 to-orange-500' : 'from-green-500 to-emerald-500'} rounded-xl shadow-md text-white`}>
                     <div className="flex items-start justify-between">
@@ -1120,6 +1137,7 @@ export default function Feeding() {
                       try {
                         const updatedState = await updateFeederSettings({ schedule_type: e.target.value });
                         setState(updatedState);
+                        setFeederLoaded(true);
                       } catch (error) {
                         console.error('Failed to update schedule type:', error);
                       }

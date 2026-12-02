@@ -19,7 +19,7 @@ export const DEFAULT_FEEDER_STATE = {
   id: null,
 
   // Advanced scheduling
-  scheduleType: 'interval',
+  scheduleType: 'daily',
   dailySchedule: [],
   dailyPortionsGrams: {},
 
@@ -66,12 +66,16 @@ export function saveFeederState(state) {
 
 // Backend API functions
 export async function fetchFeederState() {
-  const response = await authService.apiCall(`${API_BASE}/feeder/`)
+  const response = await authService.apiCall(`${API_BASE}/feeder/current_state/`)
+  const contentType = response.headers?.get('content-type') || ''
+  if (typeof response?.json === 'function' && !contentType.includes('application/json')) {
+    throw new Error(`Could not load feeder settings (HTTP ${response.status})`)
+  }
   const data = typeof response?.json === 'function' ? await response.json() : response?.data
-  if (response?.ok === false || !Array.isArray(data)) {
+  if (response?.ok === false || !data || typeof data !== 'object' || !data.id) {
     throw new Error(data?.error || 'Could not load feeder state')
   }
-  return data.length > 0 ? normalizeFeederData(data[0]) : DEFAULT_FEEDER_STATE
+  return normalizeFeederData(data)
 }
 
 export async function fetchMlFeedRecommendation(seasonId = null, opts = {}) {

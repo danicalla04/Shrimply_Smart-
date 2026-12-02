@@ -1437,6 +1437,14 @@ class FeederDailyPortionTests(APITestCase):
         from django.core.cache import caches
         caches['feeder_live'].clear()
 
+    def test_current_state_restores_saved_daily_schedule_without_history(self):
+        response = self.client.get('/api/feeder/current_state/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['schedule_type'], 'daily')
+        self.assertEqual(response.data['daily_schedule'], ['04:30', '12:00'])
+        self.assertEqual(response.data['daily_portions_grams']['04:30'], 20000)
+        self.assertNotIn('feeding_logs', response.data)
+
     def test_daily_amount_and_runtime_for_20kg(self):
         from datetime import datetime
         from django.utils import timezone

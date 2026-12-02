@@ -1102,6 +1102,15 @@ class FeederViewSet(viewsets.ModelViewSet):
             Feeder.objects.create()
         return Feeder.objects.all()
 
+    @action(detail=False, methods=['get'])
+    def current_state(self, request):
+        """Read feeder settings without loading history or triggering alert checks."""
+        feeder = self.get_queryset().first()
+        data = {field.name: getattr(feeder, field.name) for field in feeder._meta.fields}
+        data['next_feed_time'] = FeederSerializer().get_next_feed_time(feeder)
+        data['status'] = FeederSerializer().get_status(feeder)
+        return Response(data)
+
     def list(self, request, *args, **kwargs):
         for feeder in self.get_queryset():
             _lock_feeder_alerts_on(feeder)
