@@ -1151,6 +1151,19 @@ class ConnectionAlertRecoveryTests(APITestCase):
         self.assertEqual(response.data['count'], 1)
         self.assertEqual(response.data['results'][0]['id'], saved.id)
 
+    def test_disconnected_feeder_alert_survives_reconciliation_failure(self):
+        from unittest.mock import patch
+        from .models import Alert, Feeder
+        from .alert_service import AlertService
+
+        Feeder.objects.create()
+        with patch('api.views.AlertService.recover_alerts', side_effect=RuntimeError('sensor history failed')):
+            with patch.object(AlertService, 'notify_alert_async'):
+                response = self.client.get('/api/alerts/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Alert.objects.filter(parameter='feeder_connection', resolved=False).count(), 1)
+        self.assertEqual(response.data['count'], 1)
+
     def test_fresh_sensor_packet_marks_only_recovered_disconnects_read(self):
         from .models import Alert, SensorReading
         offline = self.alert('sensor_offline')
