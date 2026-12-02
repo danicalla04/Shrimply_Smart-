@@ -1,0 +1,41 @@
+{
+  "growth": {
+    "all_rows": 109,
+    "excluded_rows": 33,
+    "clean_rows": 76,
+    "batches_evaluated": 16,
+    "same_clean_test_rows": {
+      "before_filter": {
+        "mae": 0.08373,
+        "r2": 0.22766,
+        "test_rows": 76
+      },
+      "after_filter": {
+        "mae": 0.08574,
+        "r2": 0.21132,
+        "test_rows": 76
+      }
+    }
+  },
+  "feeding": {
+    "all_rows": 1131,
+    "excluded_rows": 26,
+    "clean_rows": 1105,
+    "test_batch": 16,
+    "same_clean_test_rows": {
+      "before_filter": {
+        "train_rows": 1065,
+        "mae": 48.23168,
+        "r2": 0.42203,
+        "test_rows": 66
+      },
+      "after_filter": {
+        "train_rows": 1039,
+        "mae": 47.8723,
+        "r2": 0.43429,
+        "test_rows": 66
+      }
+    }
+  },
+  "scope": "Local experiment only; no website model or source data changed"
+}

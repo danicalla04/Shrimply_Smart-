@@ -1,17 +1,17 @@
     /*
     * ================================================================
-    * WeMos D1 R1 â€” Receiver + Feeder + LEDs + Buzzer (NO Sensor Shield)
-    * = wemos_receiver_no_shield2 (Arduino sensors â†’ sensor_api.php)
+    * WeMos D1 R1 — Receiver + Feeder + LEDs + Buzzer (NO Sensor Shield)
+    * = wemos_receiver_no_shield2 (Arduino sensors → sensor_api.php)
     * + wemos_feeder (HC-SR04 + continuous servo)
     * ================================================================
-    * Board: LOLIN(WEMOS) D1 R1  â† select in Arduino IDE
+    * Board: LOLIN(WEMOS) D1 R1  ← select in Arduino IDE
     *
     * ----------------------------------------------------------------
     * PINS (no conflicts)
-    *   SoftSerial (Arduino):  D5 RX â† Uno D10 (1k/2k divider)
-    *                          D6 TX â†’ Uno D11
+    *   SoftSerial (Arduino):  D5 RX ← Uno D10 (1k/2k divider)
+    *                          D6 TX → Uno D11
     *   HC-SR04:               D3 Trig | D4 Echo
-    *   Servo:                 D7 SIG  (external 5â€“6V + common GND)
+    *   Servo:                 D7 SIG  (external 5–6V + common GND)
     *   USB Serial:            hardware RX/TX only (115200)
     *   LED1:                  D9 (GPIO2, active HIGH)
     *   LED2:                  D2 (GPIO16, active HIGH)
@@ -19,30 +19,30 @@
     *   Buzzer driver:         D10 (GPIO15, active HIGH)
     *
     * ----------------------------------------------------------------
-    * EXTERNAL 5V SUPPLY â†’ WEMOS D1 R1 (required for servo + sensors)
-    * Use a 5V wall adapter / power bank / buck converter (â‰¥2A).
+    * EXTERNAL 5V SUPPLY → WEMOS D1 R1 (required for servo + sensors)
+    * Use a 5V wall adapter / power bank / buck converter (≥2A).
     * Do NOT power the servo from USB / WeMos 5V pin alone.
     *
-    *   Adapter RED  (+5V)  â†’ WeMos  5V pin   (the 5V pin, NEVER 3.3V)
-    *   Adapter BLACK (GND) â†’ WeMos  GND pin
+    *   Adapter RED  (+5V)  → WeMos  5V pin   (the 5V pin, NEVER 3.3V)
+    *   Adapter BLACK (GND) → WeMos  GND pin
     *
     * Then share that SAME 5V and GND with the feeder parts:
     *
     *   +5V rail (all RED together):
-    *     Adapter +5V â”€â”€â”¬â”€â”€ WeMos 5V
-    *                   â”œâ”€â”€ Servo RED
-    *                   â””â”€â”€ HC-SR04 VCC
+    *     Adapter +5V ──┬── WeMos 5V
+    *                   ├── Servo RED
+    *                   └── HC-SR04 VCC
     *
-    *   GND rail (all BLACK / BROWN together) â€” required:
-    *     Adapter GND â”€â”€â”¬â”€â”€ WeMos GND
-    *                   â”œâ”€â”€ Servo BROWN
-    *                   â”œâ”€â”€ HC-SR04 GND
-    *                   â””â”€â”€ Arduino GND  (SoftSerial common ground)
+    *   GND rail (all BLACK / BROWN together) — required:
+    *     Adapter GND ──┬── WeMos GND
+    *                   ├── Servo BROWN
+    *                   ├── HC-SR04 GND
+    *                   └── Arduino GND  (SoftSerial common ground)
     *
     *   Signal only (no power):
-    *     Servo YELLOW  â†’ WeMos D7
-    *     HC-SR04 Trig  â†’ WeMos D3
-    *     HC-SR04 Echo  â†’ WeMos D4  (Echo is 5V: use 1k/2k divider)
+    *     Servo YELLOW  → WeMos D7
+    *     HC-SR04 Trig  → WeMos D3
+    *     HC-SR04 Echo  → WeMos D4  (Echo is 5V: use 1k/2k divider)
     *
     *
     * USB WHILE POWERED:
@@ -56,17 +56,17 @@
     *   - Feed VIN with 5V AND 5V pin at the same time from two supplies
     *
     * Serial servo commands (USB monitor, Newline):
-    *   L / L45      â†’ same as Feeding Servo ON  (spin ~45Â° left)
-    *   R / R45      â†’ same as Feeding Servo OFF (spin ~45Â° right)
-    *   L90 / R90    â†’ custom degrees (1â€“180)
-    *   0            â†’ force STOP / OFF
+    *   L / L45      → same as Feeding Servo ON  (spin ~45° left)
+    *   R / R45      → same as Feeding Servo OFF (spin ~45° right)
+    *   L90 / R90    → custom degrees (1–180)
+    *   0            → force STOP / OFF
     *
     * HOW IT WORKS:
-    *   1. Arduino SoftSerial every ~5s â†’ POST sensor_api.php
-    *   2. Ultrasonic every 60s â†’ Serial + POST Django live feeder API (website)
-    *   3. Website Servo ON â†’ spin LEFT (L); Servo OFF â†’ spin RIGHT (R)
+    *   1. Arduino SoftSerial every ~5s → POST sensor_api.php
+    *   2. Ultrasonic every 60s → Serial + POST Django live feeder API (website)
+    *   3. Website Servo ON → spin LEFT (L); Servo OFF → spin RIGHT (R)
     *      (WeMos polls servo_cmd_api.php)
-    *   4. USB Serial still accepts: L / R / L90 / R45 / 1â€“180 / 0
+    *   4. USB Serial still accepts: L / R / L90 / R45 / 1–180 / 0
     * ================================================================
     */
 
@@ -76,14 +76,14 @@
     #include <SoftwareSerial.h>
     #include <Servo.h>
 
-    // â”€â”€ Wi-Fi Credentials â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Wi-Fi Credentials ────────────────────────────────────────────
     const char* WIFI_SSID     = "CHANGE_ME";
     const char* WIFI_PASSWORD = "CHANGE_ME";
 
-    // â”€â”€ Server / Database Endpoint (live Hostinger VPS) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Server / Database Endpoint (live Hostinger VPS) ──────────────
     // Public site: http://187.77.139.246  (use shrimplysmart.online later when DNS works)
-    // WeMos Wi-Fi must have internet (phone hotspot â†’ mobile data ON).
-    // Use http:// not https:// â€” ESP8266 HTTPClient here is HTTP-only.
+    // WeMos Wi-Fi must have internet (phone hotspot → mobile data ON).
+    // Use http:// not https:// — ESP8266 HTTPClient here is HTTP-only.
     const char* SERVER_URL    = "http://187.77.139.246/sensor_api.php";
     const char* FEEDER_URL    = "http://187.77.139.246/api/update-feeder-telemetry/";
     const char* SERVO_CMD_URL = "http://187.77.139.246/servo_cmd_api.php";
@@ -91,13 +91,13 @@
     const char* STATUS_URL = "http://187.77.139.246/api/hardware/status/";
     const char* OUTPUT_REPORT_URL = "http://187.77.139.246/api/hardware/outputs/";
 
-    // â”€â”€ SoftSerial (Arduino â†” WeMos) â€” D5 / D6 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── SoftSerial (Arduino ↔ WeMos) — D5 / D6 ───────────────────────
     #define SW_RX_PIN D5
     #define SW_TX_PIN D6
     SoftwareSerial arduinoSerial(SW_RX_PIN, SW_TX_PIN);
     #define ARDUINO_BAUD 9600
 
-    // â”€â”€ Feeder: ultrasonic + servo â€” D3 / D4 / D7 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Feeder: ultrasonic + servo — D3 / D4 / D7 ────────────────────
     #define TRIG_PIN  D3
     #define ECHO_PIN  D4
     #define SERVO_PIN D7
@@ -113,8 +113,8 @@
     const int STOP_US = 1500;
     const int SPIN_LEFT_US  = 1000;   // L / website Servo ON
     const int SPIN_RIGHT_US = 2000;   // R / website Servo OFF
-    const int SPIN_DEGREES = 45;      // website + Serial L/R â†’ L45 / R45
-    const float MS_PER_DEGREE = 10;   // 160Â° â†’ 1600 ms. Raise if rotation is short.
+    const int SPIN_DEGREES = 45;      // website + Serial L/R → L45 / R45
+    const float MS_PER_DEGREE = 10;   // 160° → 1600 ms. Raise if rotation is short.
     const unsigned long DISTANCE_INTERVAL_MS = 60000;
     const unsigned long SERVO_CMD_POLL_MS = 1500;
     const unsigned long OUTPUT_CMD_POLL_MS = 1500;
@@ -143,7 +143,7 @@
 
     Servo feederServo;
 
-    // â”€â”€ Wi-Fi â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Wi-Fi ─────────────────────────────────────────────────────────
     void connectWiFi() {
       if (WiFi.status() == WL_CONNECTED) return;
 
@@ -165,12 +165,12 @@
         Serial.print("[WiFi] IP Address: ");
         Serial.println(WiFi.localIP());
       } else {
-        Serial.println("\n[WiFi] FAILED â€” will retry later. Sensor display still works.");
+        Serial.println("\n[WiFi] FAILED — will retry later. Sensor display still works.");
       }
       lastWifiAttempt = millis();
     }
 
-    // â”€â”€ Feeder helpers (from wemos_feeder) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Feeder helpers (from wemos_feeder) ────────────────────────────
     float readDistanceCm() {
       digitalWrite(TRIG_PIN, LOW);
       delayMicroseconds(2);
@@ -188,7 +188,7 @@
 
     void sendFeederTelemetry(float cm) {
       if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("[FEEDER] WiFi down â€” skip website upload.");
+        Serial.println("[FEEDER] WiFi down — skip website upload.");
         return;
       }
 
@@ -236,7 +236,7 @@
 
     void servoHardStop() {
       // Cut the PWM immediately. Holding 1500 us after a spin makes
-      // continuous servos creep another ~30Â° because 1500 is rarely true-stop.
+      // continuous servos creep another ~30° because 1500 is rarely true-stop.
       servoOff();
       lastMotorState = "OFF";
       Serial.println("Servo STOP / OFF");
@@ -360,7 +360,7 @@
       servoBusy = true;
       lastMotorState = (spinUs < STOP_US) ? "ON" : "OFF";
 
-      Serial.print(spinUs < STOP_US ? "Lâ†’R spin ~" : "Râ†’L spin ~");
+      Serial.print(spinUs < STOP_US ? "L→R spin ~" : "R→L spin ~");
       Serial.print(degrees);
       Serial.print(" deg for ");
       Serial.print(spinMs);
@@ -371,7 +371,7 @@
       feederServo.attach(SERVO_PIN);
       feederServo.writeMicroseconds(spinUs);
       delay(spinMs);
-      servoOff();   // stop here â€” no extra 1500 us "park" twitch
+      servoOff();   // stop here — no extra 1500 us "park" twitch
 
       if (buzzerOn) tone(BUZZER_PIN, 2500);
       servoBusy = false;
@@ -390,7 +390,7 @@
               continue;
             }
             if (servoBusy) {
-              Serial.println("Busy â€” wait for stop.");
+              Serial.println("Busy — wait for stop.");
               usbSerialBuffer = "";
               continue;
             }
@@ -420,10 +420,10 @@
               } else if (value >= 1 && value <= 180) {
                 feedSpin(value, spinUs);
               } else {
-                Serial.println("Use L, R, L90, R45, 1â€“180, or 0 (stop).");
+                Serial.println("Use L, R, L90, R45, 1–180, or 0 (stop).");
               }
             } else {
-              Serial.println("Use L, R, L90, R45, 1â€“180, or 0 (stop).");
+              Serial.println("Use L, R, L90, R45, 1–180, or 0 (stop).");
             }
           }
           usbSerialBuffer = "";
@@ -571,18 +571,18 @@
       if (servoBusy) return;
       if (pendingLeft) {
         pendingLeft = false;
-        Serial.println("[Web] Servo ON â†’ L45");
+        Serial.println("[Web] Servo ON → L45");
         feedSpin(SPIN_DEGREES, SPIN_LEFT_US);
         return;
       }
       if (pendingRight) {
         pendingRight = false;
-        Serial.println("[Web] Servo OFF â†’ R45");
+        Serial.println("[Web] Servo OFF → R45");
         feedSpin(SPIN_DEGREES, SPIN_RIGHT_US);
       }
     }
 
-    // â”€â”€ Parse sensor packet â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Parse sensor packet ───────────────────────────────────────────
     String extractValue(String data, String key) {
       String search = key + ":";
       int startIdx = data.indexOf(search);
@@ -599,7 +599,7 @@
           connectWiFi();
         }
         if (WiFi.status() != WL_CONNECTED) {
-          Serial.println("[WiFi] Not connected â€” skipping upload.");
+          Serial.println("[WiFi] Not connected — skipping upload.");
           return;
         }
       }
@@ -695,17 +695,17 @@
       Serial.println("  SoftSerial D5/D6 | Trig D3 | Echo D4 | Servo D7");
       Serial.println("  BLUE D9 | YELLOW D2 | RED D8 | Buzzer D10");
       Serial.println("Arduino link:");
-      Serial.println("  Uno D10 â†’ WeMos D5 (divider) | Uno D11 â†’ D6 | GND");
+      Serial.println("  Uno D10 → WeMos D5 (divider) | Uno D11 → D6 | GND");
       Serial.println("Servo USB cmds: L, R, L90, R45, 1-180, 0");
       Serial.println("Output USB cmds: LED1 ON/OFF, LED2 ON/OFF, LED3 ON/OFF, BUZZER ON/OFF, ALL ON/OFF");
       Serial.println("--------------------------------");
 
       connectWiFi();
-      Serial.print("[HTTP] Sensors â†’ ");
+      Serial.print("[HTTP] Sensors → ");
       Serial.println(SERVER_URL);
-      Serial.print("[HTTP] Feeder  â†’ ");
+      Serial.print("[HTTP] Feeder  → ");
       Serial.println(FEEDER_URL);
-      Serial.print("[HTTP] Servo   â†’ ");
+      Serial.print("[HTTP] Servo   → ");
       Serial.println(SERVO_CMD_URL);
       Serial.print("[HTTP] Outputs -> ");
       Serial.println(OUTPUT_CMD_URL);
