@@ -720,6 +720,7 @@ class AlertViewSet(viewsets.ModelViewSet):
                 feeder_telemetry=FeederTelemetry.objects.first(),
                 feeder=feeder,
             )
+            AlertService.check_feeder_connection()
             if fresh_hopper_percent() is not None:
                 AlertService.check_feeder_level()
             elif feeder is not None and not Alert.objects.filter(parameter='feeder_capacity', resolved=False).exists():

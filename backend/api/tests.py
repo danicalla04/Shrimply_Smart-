@@ -1755,11 +1755,44 @@ class FeederDailyPortionTests(APITestCase):
             self.assertEqual(self.client.get('/api/feeder/').status_code, 200)
         self.assertFalse(Alert.objects.filter(parameter='feeder_capacity', resolved=False).exists())
 
-    def test_missing_ultrasonic_does_not_create_disconnected_alert(self):
+    def test_missing_ultrasonic_creates_one_disconnected_alert(self):
+        from unittest.mock import patch
         from .alert_service import AlertService
         from .models import Alert
-        self.assertEqual(AlertService.check_feeder_connection(), [])
-        self.assertFalse(Alert.objects.filter(parameter='feeder_connection').exists())
+        with patch.object(AlertService, 'notify_alert_async') as notify:
+            first = AlertService.check_feeder_connection()
+            second = AlertService.check_feeder_connection()
+        self.assertEqual(len(first), 1)
+        self.assertEqual(second, [])
+        self.assertEqual(Alert.objects.filter(parameter='feeder_connection', resolved=False).count(), 1)
+        notify.assert_called_once_with(first[0])
+
+    def test_fresh_ultrasonic_resolves_disconnected_alert(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from django.utils import timezone
+        from .alert_service import AlertService
+        from .models import Alert
+        with patch.object(AlertService, 'notify_alert_async'):
+            alert = AlertService.check_feeder_connection()[0]
+        sample = (58, SimpleNamespace(distance_cm=21.2, timestamp=timezone.now()))
+        with patch('api.alert_service.fresh_hopper_percent', return_value=sample):
+            self.assertEqual(AlertService.check_feeder_connection(), [])
+        alert.refresh_from_db()
+        self.assertTrue(alert.resolved)
+
+    def test_disconnected_alert_emails_configured_recipient(self):
+        from unittest.mock import patch
+        from django.core import mail
+        from django.test import override_settings
+        from .alert_service import AlertService
+        with patch.object(AlertService, 'notify_alert_async'):
+            alert = AlertService.check_feeder_connection()[0]
+        with override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend'):
+            with patch.object(AlertService, '_notification_emails', return_value=['pond@example.com']):
+                self.assertTrue(AlertService.send_alert_email(alert))
+        self.assertEqual(mail.outbox[-1].to, ['pond@example.com'])
+        self.assertIn('Ultrasonic / Feeder', mail.outbox[-1].subject)
 
     def test_old_low_feed_alert_closes_when_ultrasonic_is_stale(self):
         from unittest.mock import patch

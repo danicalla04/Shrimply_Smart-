@@ -5,8 +5,6 @@ import { useLanguage } from '../context/LanguageContext';
 import {
   DEFAULT_FEEDER_STATE,
   DEFAULT_FEED_RATE_GRAMS_PER_MINUTE,
-  DEFAULT_HOPPER_EMPTY_CM,
-  HOPPER_FULL_CM,
   hopperPercentFromDistance,
   fetchFeederState,
   fetchDispenseSummary,
@@ -818,13 +816,8 @@ export default function Feeding() {
   const lowThreshold = 15
   const displayPct = capPct
   const lowFeed = displayPct != null && displayPct <= lowThreshold
-  const emptyDistanceCm = Number(state.hopperEmptyDistanceCm) > HOPPER_FULL_CM
-    ? Number(state.hopperEmptyDistanceCm) : DEFAULT_HOPPER_EMPTY_CM;
-  // Show a real fresh level when present; keep the existing 58% display fallback.
-  const cardPct = capPct ?? 58;
-  const cardDistanceCm = ultrasonicConnected
-    ? Number(ultrasonicCm)
-    : HOPPER_FULL_CM + (emptyDistanceCm - HOPPER_FULL_CM) * (1 - cardPct / 100);
+  const cardPct = capPct;
+  const cardDistanceCm = ultrasonicConnected ? Number(ultrasonicCm) : null;
 
   const prevLowFeed = useRef(null);
 
@@ -871,13 +864,13 @@ export default function Feeding() {
       <div className="grid-modern mb-8">
         <div className="metric-card-modern">
           <div className="text-sm font-medium text-cyan-200/70 uppercase tracking-wide">Feed left in feeder</div>
-          <div className="mt-3 text-4xl font-bold text-cyan-100">{cardPct}%</div>
-          <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="Feed remaining" aria-valuenow={cardPct} aria-valuemin="0" aria-valuemax="100">
-            <div className={`h-full rounded-full ${cardPct <= lowThreshold ? 'bg-red-500' : 'bg-cyan-400'}`} style={{ width: `${cardPct}%` }} />
+          <div className="mt-3 text-4xl font-bold text-cyan-100">{cardPct == null ? 'Disconnected' : `${cardPct}%`}</div>
+          <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-700" role={cardPct == null ? undefined : 'progressbar'} aria-label="Feed remaining" aria-valuenow={cardPct == null ? undefined : cardPct} aria-valuemin="0" aria-valuemax="100">
+            {cardPct != null && <div className={`h-full rounded-full ${cardPct <= lowThreshold ? 'bg-red-500' : 'bg-cyan-400'}`} style={{ width: `${cardPct}%` }} />}
           </div>
           <div className="mt-4 flex items-center justify-between rounded-xl border border-cyan-400/20 bg-slate-950/40 px-4 py-3">
             <span className="text-sm text-cyan-100/80">Sensor-to-feed distance</span>
-            <strong className="text-xl text-cyan-100" aria-live="polite">{cardDistanceCm.toFixed(1)} cm</strong>
+            <strong className="text-xl text-cyan-100" aria-live="polite">{cardDistanceCm == null ? 'Disconnected' : `${cardDistanceCm.toFixed(1)} cm`}</strong>
           </div>
           <p className="mt-2 text-xs text-cyan-200/60">This is the gap from the ultrasonic sensor to the feed surface. A larger gap means less feed. 5 cm is full; {state.hopperEmptyDistanceCm} cm is empty. Change the empty distance in Hardware Controls.</p>
         </div>

@@ -496,11 +496,39 @@ class AlertService:
 
     @staticmethod
     def check_feeder_connection():
-        """
-        Feeder connection is shown in hardware status, not as an alert.
-        An absent ultrasonic reading must never create a feeder alert.
-        """
-        return []
+        """Alert once when the feeder has no fresh ultrasonic reading."""
+        from .models import Feeder
+
+        param = 'feeder_connection'
+        level = fresh_hopper_percent()
+        if level is not None:
+            AlertService.recover_alerts(feeder_telemetry=level[1])
+            return []
+
+        # A feeder must be configured or have reported before it can disconnect.
+        from .models import FeederTelemetry
+        if not Feeder.objects.exists() and not FeederTelemetry.objects.exists():
+            return []
+        if AlertService.is_snoozed(param):
+            return []
+        if Alert.objects.filter(parameter=param, resolved=False).exists():
+            return []
+
+        lock_key = f'{AlertService._CREATE_LOCK_PREFIX}{param}'
+        if not cache.add(lock_key, True, timeout=15):
+            return []
+        try:
+            if AlertService.is_snoozed(param) or Alert.objects.filter(parameter=param, resolved=False).exists():
+                return []
+            alert = Alert.objects.create(
+                parameter=param, severity='critical', value=None,
+                message='Feeder ultrasonic sensor is disconnected or has not reported within 150 seconds. Check power, WiFi, and the sensor cable.',
+            )
+        finally:
+            cache.delete(lock_key)
+        AlertService.notify_alert_async(alert)
+        logger.warning('[FEEDER_CONNECTION] %s', alert.message)
+        return [alert]
 
     @staticmethod
     def check_feeder_level():
