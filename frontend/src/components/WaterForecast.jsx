@@ -6,6 +6,8 @@ import { EFFECTIVE_API_BASE } from '../services/apiConfig'
 const METRICS = [
   { key: 'temperature', label: 'Temperature', unit: '°C', color: '#fb7185' },
   { key: 'ph', label: 'pH', unit: '', color: '#2dd4bf' },
+  { key: 'turbidity', label: 'Turbidity', unit: 'NTU', color: '#38bdf8' },
+  { key: 'tds', label: 'TDS', unit: 'ppm', color: '#fbbf24' },
 ]
 
 export default function WaterForecast() {
@@ -44,7 +46,7 @@ export default function WaterForecast() {
     <section className="card mb-5" aria-label="Seven day water quality forecast">
       <div className="pond-kicker mb-1">Historical batch forecast</div>
       <h2 className="font-semibold text-lg">7-day water quality forecast</h2>
-      <p className="aq-sub mb-4">Temperature and pH estimates based on the last stored pond readings and recorded Batches 1–15. Check the pond with sensors before making changes.</p>
+      <p className="aq-sub mb-4">Forecasts for temperature, pH, turbidity, and TDS based on stored pond readings. Historical Batches 1–15 also inform temperature and pH.</p>
       {error && <p className="text-amber-300">{error}</p>}
       {!error && !forecast && <p className="aq-sub">Loading forecast…</p>}
       {forecast && !forecast.available && <p className="aq-sub">{forecast.reason}</p>}
@@ -65,11 +67,12 @@ export default function WaterForecast() {
         </div>
         <div className="overflow-x-auto mt-4">
           <table className="wq-packets-table text-sm">
-            <thead><tr><th className="py-2">Forecast date</th><th>Temperature</th><th>pH</th></tr></thead>
+            <thead><tr><th className="py-2">Forecast date</th>{METRICS.map(metric => <th key={metric.key}>{metric.label}</th>)}</tr></thead>
             <tbody>{days.map(day => <tr key={day.date} className="border-t border-cyan-400/10">
               <td className="py-2">{new Date(`${day.date}T12:00:00`).toLocaleDateString()}</td>
-              <td>{day.values?.temperature != null ? `${day.values.temperature} °C` : '—'}</td>
-              <td>{day.values?.ph ?? '—'}</td>
+              {METRICS.map(metric => <td key={metric.key}>{day.values?.[metric.key] != null
+                ? `${day.values[metric.key]}${metric.unit ? ` ${metric.unit}` : ''}`
+                : '—'}</td>)}
             </tr>)}</tbody>
           </table>
         </div>
@@ -77,11 +80,11 @@ export default function WaterForecast() {
           <h3 className="font-semibold text-amber-300 mb-2">Predicted out-of-range events</h3>
           <ul className="space-y-1 text-sm">
             {forecast.warnings.map((warning, index) => <li key={`${warning.date}-${warning.parameter}-${index}`}>
-              {warning.date}: {warning.parameter === 'ph' ? 'pH' : 'Temperature'} {warning.value}{warning.unit} is predicted {warning.direction} the saved {warning.min}–{warning.max}{warning.unit} range.
+              {warning.date}: {METRICS.find(metric => metric.key === warning.parameter)?.label || warning.parameter} {warning.value}{warning.unit ? ` ${warning.unit}` : ''} is predicted {warning.direction} the saved {warning.min}–{warning.max}{warning.unit ? ` ${warning.unit}` : ''} range.
             </li>)}
           </ul>
         </div>}
-        <p className="aq-sub mt-3">{forecast.method}. {forecast.source_batches.length} source batches. Forecast warnings appear only for predicted values outside the saved Settings limits. Turbidity and TDS are omitted because the historical batch records do not contain comparable measurements.</p>
+        <p className="aq-sub mt-3">{forecast.method}. {forecast.source_batches.length} historical batches. Forecast warnings appear only for predicted values outside the saved Settings limits. A missing value means there were too few usable readings to estimate that sensor.</p>
       </>}
     </section>
   )

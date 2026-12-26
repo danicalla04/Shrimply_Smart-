@@ -78,6 +78,22 @@ class WaterForecastTests(SimpleTestCase):
         self.assertTrue(result['available'])
         self.assertEqual(result['days'][0]['values']['temperature'], 30.2)
 
+    def test_all_four_sensors_continue_changing_after_day_three(self):
+        self.latest.turbidity = 23
+        self.latest.tds = 17016
+        previous = SimpleNamespace(
+            timestamp=self.latest.timestamp - timedelta(days=1),
+            temperature=28, ph=8.2, turbidity=22, tds=16900,
+        )
+        result = build_water_forecast(
+            season=self.season, latest=self.latest, readings=[previous, self.latest],
+            datasets=self.datasets, thresholds=self.thresholds, today=self.today,
+        )
+        self.assertTrue(result['available'])
+        self.assertEqual(set(result['days'][0]['values']), {'temperature', 'ph', 'turbidity', 'tds'})
+        for parameter in ('temperature', 'ph', 'turbidity', 'tds'):
+            self.assertNotEqual(result['days'][3]['values'][parameter], result['days'][6]['values'][parameter])
+
     def test_no_reading_is_unavailable(self):
         result = build_water_forecast(
             season=None, latest=None, readings=[], datasets=self.datasets,
