@@ -58,6 +58,10 @@ class Command(BaseCommand):
         parser.add_argument('--dry-run', action='store_true')
         parser.add_argument('--all-app-records', action='store_true')
         parser.add_argument(
+            '--force-feeder-state', action='store_true',
+            help='Allow cleanup when the latest queued command is ON but the latest reported state is OFF',
+        )
+        parser.add_argument(
             '--backup-dir',
             default=str(Path(__file__).resolve().parents[3] / 'cleanup_backups'),
         )
@@ -144,13 +148,19 @@ class Command(BaseCommand):
                 motor_state__in=('ON', 'OFF'),
             ).order_by('-pk').first()
             latest_state = FeederTelemetry.objects.exclude(motor_state='').order_by('-pk').first()
-            if ((latest_command and latest_command.motor_state == 'ON') or
-                    (latest_state and latest_state.motor_state == 'ON')):
+            command_on = bool(latest_command and latest_command.motor_state == 'ON')
+            reported_off = bool(latest_state and latest_state.motor_state == 'OFF')
+            if (latest_state and latest_state.motor_state == 'ON') or (
+                command_on and not (options['force_feeder_state'] and reported_off)
+            ):
                 raise CommandError(
                     f'Latest feeder command={latest_command.motor_state if latest_command else "none"}; '
                     f'latest reported state={latest_state.motor_state if latest_state else "none"}. '
-                    'Use Servo OFF and verify the motor stopped before deleting its history.'
+                    'Use Servo OFF or, if the motor is physically stopped and the reported state is OFF, '
+                    'rerun with --force-feeder-state.'
                 )
+            if command_on and options['force_feeder_state']:
+                self.stdout.write('Forcing cleanup of stale queued ON command; latest reported state is OFF.')
 
             ids_by_name = {name: list(qs.values_list('pk', flat=True)) for name, qs in queries.items()}
             counts = {name: len(ids) for name, ids in ids_by_name.items()}

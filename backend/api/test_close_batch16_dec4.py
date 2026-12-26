@@ -111,6 +111,27 @@ class CloseBatch16Tests(TestCase):
             call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
         self.assertEqual(FeederTelemetry.objects.count(), 0)
 
+    def test_force_clears_stale_on_command_when_newer_state_is_off(self):
+        FeederTelemetry.objects.create(
+            device_id='web-control', motor_state='ON', run_started_at=self.after,
+        )
+        FeederTelemetry.objects.create(
+            device_id='wemos-hardware', motor_state='OFF', run_stopped_at=self.after,
+        )
+        with TemporaryDirectory() as folder:
+            with self.assertRaises(CommandError):
+                call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
+            call_command('close_batch16_dec4', force_feeder_state=True,
+                         backup_dir=folder, verbosity=0)
+        self.assertEqual(FeederTelemetry.objects.count(), 0)
+
+    def test_force_still_rejects_latest_on_state(self):
+        FeederTelemetry.objects.create(device_id='wemos-hardware', motor_state='ON')
+        with TemporaryDirectory() as folder, self.assertRaises(CommandError):
+            call_command('close_batch16_dec4', force_feeder_state=True,
+                         backup_dir=folder, verbosity=0)
+        self.assertEqual(FeederTelemetry.objects.count(), 2)
+
     def test_all_app_records_option_removes_later_alerts_reports_weather_and_audit(self):
         WeatherCache.objects.create(city='Calapan', data={'weather': 'rain'})
         Report.objects.create(title='Later report', start_date=self.after, end_date=self.after)
