@@ -11,6 +11,7 @@ import {
 } from 'chart.js'
 import GaugeRing from '../components/GaugeRing'
 import SeasonSensorAverages from '../components/SeasonSensorAverages'
+import WaterForecast from '../components/WaterForecast'
 import { classifySensor, summarizeOverallQuality } from '../services/sensorLabels'
 import { fetchLatestSensors, getSensorReadings, isCsvSensorSource, isSensorDisconnected, isSensorStreamFresh, normalizeSensorValue } from '../services/sensors'
 import { fetchThresholds } from '../services/settings'
@@ -224,6 +225,8 @@ export default function WaterQuality() {
       </div>
 
       <SeasonSensorAverages />
+
+      <WaterForecast />
 
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>

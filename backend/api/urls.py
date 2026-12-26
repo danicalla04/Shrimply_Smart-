@@ -4,6 +4,7 @@ from . import views
 from .views_reports import ReportViewSet
 from .views_logs import ActivityLogViewSet, UserAccountViewSet, account_access, record_page_visit
 from .views_hardware import create_hardware_command, poll_hardware_command, hardware_status, hardware_outputs
+from .views_water_forecast import water_quality_forecast
 
 router = DefaultRouter()
 router.register(r'activity-logs', ActivityLogViewSet, basename='activity-log')
@@ -52,6 +53,7 @@ urlpatterns = [
     path('weather/municipality/', views.weather_municipality_forecast, name='weather_municipality_forecast'),
     path('weather/ml-accuracy/', views.weather_ml_accuracy_report, name='weather_ml_accuracy_report'),
     path('water-quality/', views.water_quality_status, name='water_quality_status'),
+    path('water-quality/forecast/', water_quality_forecast, name='water_quality_forecast'),
     # Device ingestion endpoint (device -> backend -> MySQL database)
     path('device/readings/', views.device_readings, name='device_readings'),
     # Notification endpoints
