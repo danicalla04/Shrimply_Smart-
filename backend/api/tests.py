@@ -2169,7 +2169,7 @@ class SeasonDatasetImportTests(APITestCase):
         response = self.client.get(f'/api/seasons/{batch_16.season_id}/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['financial_summary'], {
-            'sales_php': None, 'cost_php': None, 'profit_php': None,
+            'sales_php': 2275800.0, 'cost_php': 1335510.0, 'profit_php': 940290.0,
         })
 
     def test_source_records_hide_feeding_dates_that_disagree_with_doc(self):
