@@ -49,9 +49,7 @@ export default function WaterForecast() {
       {!error && !forecast && <p className="aq-sub">Loading forecast…</p>}
       {forecast && !forecast.available && <p className="aq-sub">{forecast.reason}</p>}
       {forecast?.available && <>
-        <p className="aq-sub mb-3">Last stored reading: {new Date(forecast.baseline_at).toLocaleString()}.
-          {forecast.baseline_age_days > 1 && ` The sensor data is ${forecast.baseline_age_days} days old, so these upcoming-day estimates have limited reliability until new readings arrive.`}
-        </p>
+        <p className="aq-sub mb-3">Based on the last stored reading: {new Date(forecast.baseline_at).toLocaleString()}.</p>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {METRICS.filter(metric => days.some(day => day.values?.[metric.key] != null)).map(metric => (
             <div key={metric.key} className="rounded-xl border border-cyan-400/20 p-3">
