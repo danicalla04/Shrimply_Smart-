@@ -49,9 +49,9 @@ export default function WaterForecast() {
       {!error && !forecast && <p className="aq-sub">Loading forecast…</p>}
       {forecast && !forecast.available && <p className="aq-sub">{forecast.reason}</p>}
       {forecast?.available && <>
-        <p className="aq-sub mb-3">{forecast.historical_window
-          ? `Last reading: ${new Date(forecast.baseline_at).toLocaleString()}. This chart covers the seven days after that reading; it is not a forecast from today.`
-          : `Based on readings through ${new Date(forecast.baseline_at).toLocaleString()}.`}</p>
+        <p className="aq-sub mb-3">Last stored reading: {new Date(forecast.baseline_at).toLocaleString()}.
+          {forecast.baseline_age_days > 1 && ` The sensor data is ${forecast.baseline_age_days} days old, so these upcoming-day estimates have limited reliability until new readings arrive.`}
+        </p>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {METRICS.filter(metric => days.some(day => day.values?.[metric.key] != null)).map(metric => (
             <div key={metric.key} className="rounded-xl border border-cyan-400/20 p-3">
@@ -64,6 +64,16 @@ export default function WaterForecast() {
               </div>
             </div>
           ))}
+        </div>
+        <div className="overflow-x-auto mt-4">
+          <table className="wq-packets-table text-sm">
+            <thead><tr><th className="py-2">Forecast date</th><th>Temperature</th><th>pH</th></tr></thead>
+            <tbody>{days.map(day => <tr key={day.date} className="border-t border-cyan-400/10">
+              <td className="py-2">{new Date(`${day.date}T12:00:00`).toLocaleDateString()}</td>
+              <td>{day.values?.temperature != null ? `${day.values.temperature} °C` : '—'}</td>
+              <td>{day.values?.ph ?? '—'}</td>
+            </tr>)}</tbody>
+          </table>
         </div>
         {forecast.warnings.length > 0 && <div className="mt-4 rounded-xl border border-amber-400/50 bg-amber-400/10 p-4">
           <h3 className="font-semibold text-amber-300 mb-2">Predicted out-of-range events</h3>

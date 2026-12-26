@@ -63,9 +63,9 @@ class WaterForecastTests(SimpleTestCase):
             thresholds=self.thresholds, today=self.today,
         )
         self.assertTrue(result['available'])
-        self.assertTrue(result['historical_window'])
+        self.assertEqual(result['baseline_age_days'], 7)
         self.assertEqual(result['baseline_date'], '2026-11-26')
-        self.assertEqual(result['days'][0]['date'], '2026-11-27')
+        self.assertEqual(result['days'][0]['date'], '2026-12-04')
 
     def test_recent_daily_readings_affect_forecast(self):
         previous = SimpleNamespace(

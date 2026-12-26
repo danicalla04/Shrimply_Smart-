@@ -139,7 +139,9 @@ def build_water_forecast(*, season, latest, readings, datasets, thresholds, toda
     days = []
     warnings = []
     for horizon in range(1, 8):
-        day = {'date': (anchor_date + timedelta(days=horizon)).isoformat(), 'doc': doc + horizon if doc else None, 'values': {}}
+        # The plotted dates are always the upcoming seven days. The last stored
+        # day is the value baseline even if monitoring has since stopped.
+        day = {'date': (today + timedelta(days=horizon)).isoformat(), 'doc': doc + horizon if doc else None, 'values': {}}
         for parameter, baseline in current.items():
             if baseline is None:
                 continue
@@ -169,7 +171,7 @@ def build_water_forecast(*, season, latest, readings, datasets, thresholds, toda
         'available': True, 'method': 'Last recorded daily values and median changes from Batches 1–15',
         'source_batches': sorted(batch for batch, rows in batches.items() if rows),
         'baseline_at': latest.timestamp.isoformat(), 'baseline_date': anchor_date.isoformat(),
-        'historical_window': anchor_date < today - timedelta(days=1),
+        'baseline_age_days': max(0, (today - anchor_date).days),
         'days': days, 'warnings': warnings,
     }
 
