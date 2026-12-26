@@ -43,12 +43,15 @@ export default function WaterForecast() {
   return (
     <section className="card mb-5" aria-label="Seven day water quality forecast">
       <div className="pond-kicker mb-1">Historical batch forecast</div>
-      <h2 className="font-semibold text-lg">Next 7 days of water quality</h2>
-      <p className="aq-sub mb-4">Temperature and pH estimates from recorded Batches 1–15, adjusted to the current pond reading. Check the pond with sensors before making changes.</p>
+      <h2 className="font-semibold text-lg">7-day water quality forecast</h2>
+      <p className="aq-sub mb-4">Temperature and pH estimates based on the last stored pond readings and recorded Batches 1–15. Check the pond with sensors before making changes.</p>
       {error && <p className="text-amber-300">{error}</p>}
       {!error && !forecast && <p className="aq-sub">Loading forecast…</p>}
       {forecast && !forecast.available && <p className="aq-sub">{forecast.reason}</p>}
       {forecast?.available && <>
+        <p className="aq-sub mb-3">{forecast.historical_window
+          ? `Last reading: ${new Date(forecast.baseline_at).toLocaleString()}. This chart covers the seven days after that reading; it is not a forecast from today.`
+          : `Based on readings through ${new Date(forecast.baseline_at).toLocaleString()}.`}</p>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {METRICS.filter(metric => days.some(day => day.values?.[metric.key] != null)).map(metric => (
             <div key={metric.key} className="rounded-xl border border-cyan-400/20 p-3">

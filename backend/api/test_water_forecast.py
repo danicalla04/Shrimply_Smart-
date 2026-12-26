@@ -14,6 +14,7 @@ class WaterForecastTests(SimpleTestCase):
             timestamp=datetime(2026, 12, 3, 10, tzinfo=dt_timezone.utc),
             temperature=29, ph=8.3,
         )
+        self.readings = [self.latest]
         self.thresholds = {
             'temperature': SimpleNamespace(min_value=25, max_value=30, unit='°C'),
             'ph': SimpleNamespace(min_value=6.5, max_value=8.5, unit=''),
@@ -28,7 +29,7 @@ class WaterForecastTests(SimpleTestCase):
 
     def test_warns_only_for_predicted_threshold_crossings(self):
         result = build_water_forecast(
-            season=self.season, latest=self.latest, datasets=self.datasets,
+            season=self.season, latest=self.latest, readings=self.readings, datasets=self.datasets,
             thresholds=self.thresholds, today=self.today,
         )
         self.assertTrue(result['available'])
@@ -40,7 +41,7 @@ class WaterForecastTests(SimpleTestCase):
         for dataset in self.datasets:
             dataset.water_days[1]['review'] = 'source_date_conflicts_with_doc'
         result = build_water_forecast(
-            season=self.season, latest=self.latest, datasets=self.datasets,
+            season=self.season, latest=self.latest, readings=self.readings, datasets=self.datasets,
             thresholds=self.thresholds, today=self.today,
         )
         self.assertFalse(result['available'])
@@ -49,23 +50,37 @@ class WaterForecastTests(SimpleTestCase):
         self.latest.temperature = 27
         self.latest.ph = 7.5
         result = build_water_forecast(
-            season=self.season, latest=self.latest, datasets=self.datasets,
+            season=self.season, latest=self.latest, readings=self.readings, datasets=self.datasets,
             thresholds=self.thresholds, today=self.today,
         )
         self.assertTrue(result['available'])
         self.assertEqual(result['warnings'], [])
 
-    def test_requires_active_season_and_recent_reading(self):
+    def test_uses_last_recorded_day_without_active_season(self):
+        self.latest.timestamp -= timedelta(days=7)
         result = build_water_forecast(
-            season=None, latest=self.latest, datasets=self.datasets,
+            season=None, latest=self.latest, readings=self.readings, datasets=self.datasets,
+            thresholds=self.thresholds, today=self.today,
+        )
+        self.assertTrue(result['available'])
+        self.assertTrue(result['historical_window'])
+        self.assertEqual(result['baseline_date'], '2026-11-26')
+        self.assertEqual(result['days'][0]['date'], '2026-11-27')
+
+    def test_recent_daily_readings_affect_forecast(self):
+        previous = SimpleNamespace(
+            timestamp=self.latest.timestamp - timedelta(days=1), temperature=29, ph=8.3,
+        )
+        result = build_water_forecast(
+            season=self.season, latest=self.latest, readings=[previous, self.latest], datasets=self.datasets,
+            thresholds=self.thresholds, today=self.today,
+        )
+        self.assertTrue(result['available'])
+        self.assertEqual(result['days'][0]['values']['temperature'], 30.2)
+
+    def test_no_reading_is_unavailable(self):
+        result = build_water_forecast(
+            season=None, latest=None, readings=[], datasets=self.datasets,
             thresholds=self.thresholds, today=self.today,
         )
         self.assertFalse(result['available'])
-        self.assertIn('active batch', result['reason'])
-        self.latest.timestamp -= timedelta(days=3)
-        result = build_water_forecast(
-            season=self.season, latest=self.latest, datasets=self.datasets,
-            thresholds=self.thresholds, today=self.today,
-        )
-        self.assertFalse(result['available'])
-        self.assertIn('recent', result['reason'])

@@ -1,4 +1,4 @@
-"""Seven-day, source-backed water forecasts for an active pond season.
+"""Seven-day, source-backed water forecasts from the last pond readings.
 
 Historical trajectories are aligned by day of culture (DOC). This is an
 analogue forecast, not the live water-quality classifier and not a guarantee.
@@ -8,6 +8,7 @@ from collections import defaultdict
 from datetime import timedelta
 from statistics import median
 
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import Season, SeasonDataset, SensorReading, Threshold
@@ -66,8 +67,9 @@ def _deltas(batches, doc, horizon, parameter):
     supporting_batches = 0
     for days in batches.values():
         batch_changes = []
-        # Allow a small DOC window to retain analogues when a workbook day is blank.
-        for anchor in range(max(1, doc - 3), doc + 4):
+        # If there is no matching season, use the overall recorded batch pattern.
+        anchors = range(max(1, doc - 3), doc + 4) if doc else sorted(days)
+        for anchor in anchors:
             base = days.get(anchor, {}).get(parameter)
             future = days.get(anchor + horizon, {}).get(parameter)
             if base is not None and future is not None:
@@ -78,19 +80,57 @@ def _deltas(batches, doc, horizon, parameter):
     return changes if supporting_batches >= 3 else []
 
 
-def build_water_forecast(*, season, latest, datasets, thresholds, today):
+def _recent_baselines(readings, anchor_date):
+    """One median per day keeps high-frequency sensor packets from dominating."""
+    daily = defaultdict(lambda: defaultdict(list))
+    for reading in readings:
+        day = timezone.localtime(reading.timestamp).date()
+        if not anchor_date - timedelta(days=6) <= day <= anchor_date:
+            continue
+        for parameter in FIELDS:
+            value = _number(getattr(reading, parameter), parameter)
+            if value is not None:
+                daily[day][parameter].append(value)
+    return {
+        day: {parameter: median(values) for parameter, values in fields.items()}
+        for day, fields in daily.items()
+    }
+
+
+def _daily_trend(daily, parameter):
+    points = sorted((day, values[parameter]) for day, values in daily.items() if parameter in values)
+    points = points[-4:]
+    if len(points) < 2:
+        return None
+    slopes = [
+        (right_value - left_value) / (right_day - left_day).days
+        for (left_day, left_value), (right_day, right_value) in zip(points, points[1:])
+    ]
+    # Cap a single day jump; a failed probe should not dominate a week of estimates.
+    cap = 2.0 if parameter == 'temperature' else 0.4
+    return max(-cap, min(cap, median(slopes)))
+
+
+def build_water_forecast(*, season, latest, readings, datasets, thresholds, today):
     """Return forecast and warnings, or a clear reason it cannot be made."""
-    if season is None:
-        return {'available': False, 'reason': 'No active batch. Start a new batch to forecast its water quality.'}
-    if latest is None or timezone.localtime(latest.timestamp).date() < today - timedelta(days=1):
-        return {'available': False, 'reason': 'No recent pond reading. A new reading is needed for this forecast.'}
-    doc = (today - season.start_date).days + 1
-    if doc < 1:
-        return {'available': False, 'reason': 'The active batch has not started yet.'}
+    if latest is None:
+        return {'available': False, 'reason': 'No stored pond readings are available for a forecast.'}
+    anchor_date = timezone.localtime(latest.timestamp).date()
+    doc = (anchor_date - season.start_date).days + 1 if season else None
+    if doc is not None and doc < 1:
+        doc = None
     batches = _historical_days(datasets)
-    if len(batches) < 3:
+    if sum(bool(rows) for rows in batches.values()) < 3:
         return {'available': False, 'reason': 'Too few historical batches have water records.'}
-    current = {key: _number(getattr(latest, key), key) for key in FIELDS}
+    daily = _recent_baselines(readings, anchor_date)
+    current = {
+        key: next((daily[day][key] for day in sorted(daily, reverse=True) if key in daily[day]), None)
+        for key in FIELDS
+    }
+    # A recent packet may be available even if the history query has not included it.
+    for key in FIELDS:
+        if current[key] is None:
+            current[key] = _number(getattr(latest, key), key)
     limits = {
         key: (thresholds[key].min_value, thresholds[key].max_value, thresholds[key].unit)
         if key in thresholds else DEFAULT_LIMITS[key]
@@ -99,14 +139,21 @@ def build_water_forecast(*, season, latest, datasets, thresholds, today):
     days = []
     warnings = []
     for horizon in range(1, 8):
-        day = {'date': (today + timedelta(days=horizon)).isoformat(), 'doc': doc + horizon, 'values': {}}
+        day = {'date': (anchor_date + timedelta(days=horizon)).isoformat(), 'doc': doc + horizon if doc else None, 'values': {}}
         for parameter, baseline in current.items():
             if baseline is None:
                 continue
             changes = _deltas(batches, doc, horizon, parameter)
-            if len(changes) < 3:
+            trend = _daily_trend(daily, parameter)
+            if len(changes) < 3 and trend is None:
                 continue
-            forecast = round(baseline + median(changes), 2)
+            historical_change = median(changes) if changes else None
+            recent_change = trend * min(horizon, 3) if trend is not None else None
+            if historical_change is not None and recent_change is not None:
+                change = 0.6 * historical_change + 0.4 * recent_change
+            else:
+                change = historical_change if historical_change is not None else recent_change
+            forecast = round(baseline + change, 2)
             lower, upper, unit = limits[parameter]
             day['values'][parameter] = forecast
             if forecast < lower or forecast > upper:
@@ -117,18 +164,28 @@ def build_water_forecast(*, season, latest, datasets, thresholds, today):
                 })
         days.append(day)
     if not any(day['values'] for day in days):
-        return {'available': False, 'reason': 'Historical batches have too few comparable days at this DOC.'}
+        return {'available': False, 'reason': 'The stored readings and historical batches have too few comparable values.'}
     return {
-        'available': True, 'method': 'Median DOC-aligned change from recorded Batches 1–15',
+        'available': True, 'method': 'Last recorded daily values and median changes from Batches 1–15',
         'source_batches': sorted(batch for batch, rows in batches.items() if rows),
-        'baseline_at': latest.timestamp.isoformat(), 'days': days, 'warnings': warnings,
+        'baseline_at': latest.timestamp.isoformat(), 'baseline_date': anchor_date.isoformat(),
+        'historical_window': anchor_date < today - timedelta(days=1),
+        'days': days, 'warnings': warnings,
     }
 
 
 def current_water_forecast():
     today = timezone.localdate()
-    season = Season.objects.filter(is_active=True, start_date__lte=today).order_by('-start_date').first()
-    latest = SensorReading.objects.filter(timestamp__gte=timezone.now() - timedelta(hours=24)).order_by('-timestamp').first()
+    latest = SensorReading.objects.filter(Q(temperature__isnull=False) | Q(ph__isnull=False)).order_by('-timestamp').first()
+    anchor_date = timezone.localtime(latest.timestamp).date() if latest else today
+    season = Season.objects.filter(start_date__lte=anchor_date).filter(
+        Q(end_date__gte=anchor_date) | Q(end_date__isnull=True)
+    ).order_by('-start_date').first()
+    readings = list(SensorReading.objects.filter(
+        timestamp__gte=latest.timestamp - timedelta(days=7),
+        timestamp__lte=latest.timestamp,
+    ).only('timestamp', 'temperature', 'ph').order_by('-timestamp')[:3000]) if latest else []
     datasets = SeasonDataset.objects.filter(batch_number__lte=15).only('batch_number', 'water_days')
     thresholds = {threshold.parameter: threshold for threshold in Threshold.objects.filter(parameter__in=FIELDS)}
-    return build_water_forecast(season=season, latest=latest, datasets=datasets, thresholds=thresholds, today=today)
+    return build_water_forecast(season=season, latest=latest, readings=readings,
+                                datasets=datasets, thresholds=thresholds, today=today)
