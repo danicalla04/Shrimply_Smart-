@@ -10,8 +10,9 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 
 from api.models import (
-    Alert, Feeder, FeederTelemetry, FeedingLog, Season, SeasonDataset,
-    SeasonHistory, SensorReading, SimulatedSensorReading,
+    ActivityLog, Alert, Feeder, FeederTelemetry, FeedingLog, Report,
+    Season, SeasonDataset, SeasonHistory, SensorReading,
+    SimulatedSensorReading, WeatherCache,
 )
 
 
@@ -98,3 +99,30 @@ class CloseBatch16Tests(TestCase):
         with TemporaryDirectory() as folder, self.assertRaises(CommandError):
             call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
         self.assertEqual(FeederTelemetry.objects.count(), 2)
+
+    def test_later_off_command_supersedes_old_manual_on(self):
+        FeederTelemetry.objects.create(
+            device_id='web-control', motor_state='ON', run_started_at=self.after,
+        )
+        FeederTelemetry.objects.create(
+            device_id='web-control', motor_state='OFF', run_stopped_at=self.after,
+        )
+        with TemporaryDirectory() as folder:
+            call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
+        self.assertEqual(FeederTelemetry.objects.count(), 0)
+
+    def test_all_app_records_option_removes_later_alerts_reports_weather_and_audit(self):
+        WeatherCache.objects.create(city='Calapan', data={'weather': 'rain'})
+        Report.objects.create(title='Later report', start_date=self.after, end_date=self.after)
+        ActivityLog.objects.create(username='admin', action='visit', resource='dashboard')
+        with TemporaryDirectory() as folder:
+            call_command('close_batch16_dec4', all_app_records=True,
+                         backup_dir=folder, verbosity=0)
+            with gzip.open(next(Path(folder).glob('*.json.gz')), 'rt', encoding='utf-8') as handle:
+                backed_up_models = {row['model'] for row in json.load(handle)}
+            self.assertIn('api.report', backed_up_models)
+            self.assertIn('api.activitylog', backed_up_models)
+        self.assertEqual(Alert.objects.count(), 0)
+        self.assertEqual(WeatherCache.objects.count(), 0)
+        self.assertEqual(Report.objects.count(), 0)
+        self.assertEqual(ActivityLog.objects.count(), 0)

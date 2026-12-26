@@ -1,10 +1,11 @@
-"""Close Batch 16 and remove post-harvest pond/sensor/feeder records.
+"""Close Batch 16 and remove records after 2026-12-04 Asia/Manila.
 
-The cutoff is the end of 2026-12-04 in Asia/Manila. Alerts, reports,
-weather and activity logs are intentionally outside this cleanup.
+Pass --all-app-records to include dated alerts, weather, reports and audit
+events. Accounts and configuration rows are not dated batch history.
 """
 
 import gzip
+import os
 from datetime import date, datetime, time, timedelta
 from itertools import chain
 from pathlib import Path
@@ -17,9 +18,11 @@ from django.utils import timezone
 from zoneinfo import ZoneInfo
 
 from api.models import (
-    DailyGrowthMetric, Feeder, FeederTelemetry, FeedingLog, GrowthPrediction,
-    HarvestEntry, Season, SeasonDataset, SeasonHistory, SensorReading,
-    SimulatedSensorReading,
+    ActivityLog, Alert, APIPerformance, DailyGrowthMetric, Feeder,
+    FeederTelemetry, FeedingLog, GrowthPrediction, HardwareCommand,
+    HardwareOutputState, HarvestEntry, ModelRetrainingLog, Report, Season,
+    SeasonDataset, SeasonHistory, SensorReading, SimulatedSensorReading,
+    WeatherCache, WeatherForecast, WeatherPrediction,
 )
 from api.source_harvest import source_harvest_kg
 
@@ -49,10 +52,11 @@ def is_after_end(row, field):
 
 class Command(BaseCommand):
     help = ('End Batch 16 on 2026-12-04, back up and delete later Batch 16, '
-            'sensor, and feeder records; preserve alerts/reports/activity')
+            'sensor, and feeder records; --all-app-records includes other dated history')
 
     def add_arguments(self, parser):
         parser.add_argument('--dry-run', action='store_true')
+        parser.add_argument('--all-app-records', action='store_true')
         parser.add_argument(
             '--backup-dir',
             default=str(Path(__file__).resolve().parents[3] / 'cleanup_backups'),
@@ -90,27 +94,63 @@ class Command(BaseCommand):
                 'growth_metrics': DailyGrowthMetric.objects.filter(season=season, date__gt=END_DATE),
                 'growth_predictions': GrowthPrediction.objects.filter(season=season).filter(
                     Q(prediction_date__gt=END_DATE) | Q(forecast_date__gt=END_DATE) |
-                    Q(created_at__gte=AFTER_END)
+                    Q(estimated_harvest_date__gt=END_DATE) | Q(created_at__gte=AFTER_END)
                 ),
                 'harvest_entries': HarvestEntry.objects.filter(season=season, date__gt=END_DATE),
             }
+            if options['all_app_records']:
+                other_history = SeasonHistory.objects.filter(end_date__gt=END_DATE)
+                if history:
+                    other_history = other_history.exclude(pk=history.pk)
+                queries.update({
+                    'alerts': Alert.objects.filter(timestamp__gte=AFTER_END),
+                    'weather_cache': WeatherCache.objects.filter(timestamp__gte=AFTER_END),
+                    'weather_forecasts': WeatherForecast.objects.filter(
+                        Q(forecast_date__gt=END_DATE) | Q(created_at__gte=AFTER_END) |
+                        Q(updated_at__gte=AFTER_END)
+                    ),
+                    'weather_predictions': WeatherPrediction.objects.filter(
+                        Q(forecast_date__gte=AFTER_END) | Q(verification_date__gte=AFTER_END) |
+                        Q(created_at__gte=AFTER_END) | Q(updated_at__gte=AFTER_END)
+                    ),
+                    'api_performance': APIPerformance.objects.filter(
+                        Q(month__gt=END_DATE) | Q(created_at__gte=AFTER_END) |
+                        Q(updated_at__gte=AFTER_END)
+                    ),
+                    'model_retraining_logs': ModelRetrainingLog.objects.filter(
+                        Q(month_end__gt=END_DATE) | Q(retraining_date__gte=AFTER_END)
+                    ),
+                    'reports': Report.objects.filter(
+                        Q(start_date__gte=AFTER_END) | Q(end_date__gte=AFTER_END) |
+                        Q(created_at__gte=AFTER_END) | Q(updated_at__gte=AFTER_END) |
+                        Q(generated_at__gte=AFTER_END)
+                    ),
+                    'other_season_history': other_history,
+                    'activity_logs': ActivityLog.objects.filter(occurred_at__gte=AFTER_END),
+                    'hardware_commands': HardwareCommand.objects.filter(created_at__gte=AFTER_END),
+                    'hardware_output_states': HardwareOutputState.objects.filter(reported_at__gte=AFTER_END),
+                })
             source_changes = {}
             for field, date_field in SOURCE_LISTS.items():
                 existing = getattr(dataset, field)
                 kept = [row for row in existing if not is_after_end(row, date_field)]
                 source_changes[field] = (kept, len(existing) - len(kept))
 
-            # Never erase an ON command that has not been followed by its
-            # recorded stop; the scheduler may still need it to send OFF.
-            unstopped_run = FeederTelemetry.objects.filter(
-                timestamp__gte=AFTER_END, motor_state='ON',
-                run_started_at__isnull=False, run_stopped_at__isnull=True,
-            ).exists()
-            last_motor_state = FeederTelemetry.objects.filter(
-                timestamp__gte=AFTER_END,
-            ).exclude(motor_state='').order_by('-timestamp', '-pk').first()
-            if unstopped_run or (last_motor_state and last_motor_state.motor_state == 'ON'):
-                raise CommandError('Feeder motor has no confirmed OFF state. Stop it before deleting telemetry.')
+            # The WeMos PHP poller uses the newest web-control/wemos-poller
+            # ON/OFF row by ID. Older manual ON rows are not updated when an
+            # OFF row is queued, so their run_stopped_at field is not decisive.
+            latest_command = FeederTelemetry.objects.filter(
+                device_id__in=('web-control', 'wemos-poller'),
+                motor_state__in=('ON', 'OFF'),
+            ).order_by('-pk').first()
+            latest_state = FeederTelemetry.objects.exclude(motor_state='').order_by('-pk').first()
+            if ((latest_command and latest_command.motor_state == 'ON') or
+                    (latest_state and latest_state.motor_state == 'ON')):
+                raise CommandError(
+                    f'Latest feeder command={latest_command.motor_state if latest_command else "none"}; '
+                    f'latest reported state={latest_state.motor_state if latest_state else "none"}. '
+                    'Use Servo OFF and verify the motor stopped before deleting its history.'
+                )
 
             ids_by_name = {name: list(qs.values_list('pk', flat=True)) for name, qs in queries.items()}
             counts = {name: len(ids) for name, ids in ids_by_name.items()}
@@ -146,6 +186,7 @@ class Command(BaseCommand):
             try:
                 with gzip.open(backup, 'xt', encoding='utf-8') as handle:
                     serializers.serialize('json', preserved, stream=handle)
+                os.chmod(backup, 0o600)
             except Exception as exc:
                 backup.unlink(missing_ok=True)
                 raise CommandError(f'Backup failed; database unchanged: {exc}') from exc
@@ -191,4 +232,4 @@ class Command(BaseCommand):
             snapshot.average_tds = avgs['tds']
             snapshot.notes = season.notes
             snapshot.save()
-            self.stdout.write(self.style.SUCCESS('Batch 16 completed and post-Dec 4 sensor/feeder records removed.'))
+            self.stdout.write(self.style.SUCCESS('Batch 16 completed and selected post-Dec 4 records removed.'))
