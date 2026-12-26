@@ -2029,7 +2029,8 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertFalse(Season.objects.filter(name='s11').exists())
         self.assertEqual(SeasonHistory.objects.count(), 0)
         self.assertEqual(HarvestEntry.objects.count(), 0)
-        self.assertEqual(list(Season.objects.filter(is_active=True).values_list('name', flat=True)), ['Batch 16'])
+        self.assertEqual(list(Season.objects.filter(is_active=True).values_list('name', flat=True)), [])
+        self.assertEqual(str(Season.objects.get(name='Batch 16').end_date), '2026-12-04')
         self.assertEqual(Season.objects.get(name='Batch 15').total_harvest_kg, 5581)
         self.assertEqual(str(Season.objects.get(name='Batch 15').end_date), '2026-08-21')
         self.assertEqual(Season.objects.get(name='Batch 15').current_shrimp_quantity, 241844)
@@ -2119,7 +2120,7 @@ class SeasonDatasetImportTests(APITestCase):
         self.assertEqual(batch_15.average_shrimp_weight_grams, 27.26)
         self.assertEqual(batch_16.average_shrimp_weight_grams, 18.98)
 
-    def test_split_preserves_active_season_and_is_idempotent(self):
+    def test_split_preserves_season_and_closes_finished_batch(self):
         from django.core.management import call_command
         from .models import HarvestEntry, Season, SeasonDataset
 
@@ -2129,8 +2130,9 @@ class SeasonDatasetImportTests(APITestCase):
         call_command('split_batch15_into_batch16', verbosity=0)
         active.refresh_from_db()
         self.assertEqual(active.name, 'Batch 16')
-        self.assertTrue(active.is_active)
+        self.assertFalse(active.is_active)
         self.assertEqual(str(active.start_date), '2026-09-18')
+        self.assertEqual(str(active.end_date), '2026-12-04')
         self.assertTrue(HarvestEntry.objects.filter(pk=entry.pk, season=active).exists())
         self.assertEqual(SeasonDataset.objects.get(batch_number=16).season_id, active.pk)
         historical = SeasonDataset.objects.get(batch_number=15).season

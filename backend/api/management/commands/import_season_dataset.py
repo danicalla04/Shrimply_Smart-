@@ -80,7 +80,8 @@ class Command(BaseCommand):
                     feed_dates = [date.fromisoformat(row['date']) for row in batch['feeding_days']
                                   if row.get('date')]
                     end = max(sample_dates + feed_dates) if sample_dates or feed_dates else start
-                    current = number == 16 and not Season.objects.filter(is_active=True).exists()
+                    current = (number == 16 and not batch.get('end_date') and
+                               not Season.objects.filter(is_active=True).exists())
                     stocks = [int(float(row['stocked_pcs'])) for row in batch['sampling_rows']
                               if row.get('stocked_pcs') and 0 < float(row['stocked_pcs']) <= 1000000]
                     season = Season.objects.create(

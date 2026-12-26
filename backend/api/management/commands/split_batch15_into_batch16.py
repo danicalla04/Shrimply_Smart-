@@ -38,11 +38,12 @@ class Command(BaseCommand):
                 historical.is_active = False
                 historical.end_date = date(2026, 8, 21)
                 historical.save(update_fields=['is_active', 'end_date'])
-            if not current.is_active or current.end_date is not None:
-                current.is_active = True
-                current.end_date = None
+            batch16_end = date(2026, 12, 4)
+            if current.is_active or current.end_date != batch16_end:
+                current.is_active = False
+                current.end_date = batch16_end
                 current.save(update_fields=['is_active', 'end_date'])
             self.stdout.write(self.style.SUCCESS(
                 f'Batch 15 completed: {historical.start_date} to {historical.end_date}, '
-                f'{historical.total_harvest_kg:g} kg; Batch 16 active from {current.start_date}.'
+                f'{historical.total_harvest_kg:g} kg; Batch 16 completed {batch16_end}.'
             ))

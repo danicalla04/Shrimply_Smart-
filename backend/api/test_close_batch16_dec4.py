@@ -1,0 +1,100 @@
+import gzip
+import json
+from datetime import date, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zoneinfo import ZoneInfo
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase
+
+from api.models import (
+    Alert, Feeder, FeederTelemetry, FeedingLog, Season, SeasonDataset,
+    SeasonHistory, SensorReading, SimulatedSensorReading,
+)
+
+
+SOURCE = Path(__file__).resolve().parent / 'data' / 'season_records.json'
+MANILA = ZoneInfo('Asia/Manila')
+
+
+class CloseBatch16Tests(TestCase):
+    def setUp(self):
+        source = json.loads(SOURCE.read_text(encoding='utf-8'))['16']
+        self.season = Season.objects.create(
+            name='Batch 16', start_date=date(2026, 9, 18), is_active=True,
+            total_harvest_kg=7586,
+        )
+        self.dataset = SeasonDataset.objects.create(
+            season=self.season, batch_number=16, cost_rows=source['cost_rows'],
+            feeding_days=[
+                {'date': '2026-12-04', 'total_feed_kg': 1},
+                {'date': '2026-12-05', 'total_feed_kg': 2},
+            ],
+            all_records=[{'date': '2026-12-05', 'record_type': 'Daily'}] + source['cost_rows'],
+        )
+        self.before = datetime(2026, 12, 4, 23, 59, tzinfo=MANILA)
+        self.after = datetime(2026, 12, 5, 0, 0, tzinfo=MANILA)
+        SensorReading.objects.create(timestamp=self.before, temperature=29)
+        SensorReading.objects.create(timestamp=self.after, temperature=30)
+        SimulatedSensorReading.objects.create(timestamp=self.after, temperature=30, ph=8)
+        self.feeder = Feeder.objects.create(auto_enabled=True, next_feed_at=self.after)
+        FeedingLog.objects.create(
+            feeder=self.feeder, timestamp=self.after, portion_grams=100,
+            capacity_before=1000, capacity_after=900,
+        )
+        FeederTelemetry.objects.create(timestamp=self.after, motor_state='OFF')
+        Alert.objects.create(parameter='temperature', severity='warning',
+                             message='Preserved alert')
+
+    def test_backup_and_cleanup_preserve_pre_cutoff_and_other_modules(self):
+        with TemporaryDirectory() as folder:
+            call_command('close_batch16_dec4', dry_run=True, backup_dir=folder, verbosity=0)
+            self.assertEqual(SensorReading.objects.count(), 2)
+            self.assertFalse(list(Path(folder).glob('*.gz')))
+            call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
+            backups = list(Path(folder).glob('*.json.gz'))
+            self.assertEqual(len(backups), 1)
+            with gzip.open(backups[0], 'rt', encoding='utf-8') as handle:
+                backup = json.load(handle)
+            self.assertTrue(any(row['model'] == 'api.sensorreading' and
+                                row['fields']['temperature'] == 30 for row in backup))
+
+            self.season.refresh_from_db()
+            self.dataset.refresh_from_db()
+            self.feeder.refresh_from_db()
+            self.assertEqual(self.season.end_date, date(2026, 12, 4))
+            self.assertFalse(self.season.is_active)
+            self.assertEqual(self.season.total_harvest_kg, 7586)
+            self.assertEqual(len(self.dataset.feeding_days), 1)
+            self.assertEqual(self.dataset.feeding_days[0]['date'], '2026-12-04')
+            self.assertEqual(len(self.dataset.cost_rows), 28)
+            self.assertEqual(SensorReading.objects.count(), 1)
+            self.assertEqual(SimulatedSensorReading.objects.count(), 0)
+            self.assertEqual(FeedingLog.objects.count(), 0)
+            self.assertEqual(FeederTelemetry.objects.count(), 0)
+            self.assertFalse(self.feeder.auto_enabled)
+            self.assertIsNone(self.feeder.next_feed_at)
+            self.assertEqual(Alert.objects.count(), 1)
+            self.assertEqual(SeasonHistory.objects.get(season_name='Batch 16').end_date,
+                             date(2026, 12, 4))
+
+            call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
+            self.assertEqual(len(list(Path(folder).glob('*.json.gz'))), 1)
+
+    def test_newer_batch_prevents_shared_sensor_cleanup(self):
+        Season.objects.create(name='Batch 17', start_date=date(2026, 12, 5), is_active=True)
+        with TemporaryDirectory() as folder, self.assertRaises(CommandError):
+            call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
+        self.assertEqual(SensorReading.objects.count(), 2)
+        self.season.refresh_from_db()
+        self.assertTrue(self.season.is_active)
+
+    def test_unstopped_feeder_run_prevents_telemetry_deletion(self):
+        FeederTelemetry.objects.create(
+            motor_state='ON', run_started_at=self.after, run_seconds=60,
+        )
+        with TemporaryDirectory() as folder, self.assertRaises(CommandError):
+            call_command('close_batch16_dec4', backup_dir=folder, verbosity=0)
+        self.assertEqual(FeederTelemetry.objects.count(), 2)

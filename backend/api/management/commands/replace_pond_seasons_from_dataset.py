@@ -29,7 +29,7 @@ class Command(BaseCommand):
         starts = {n: start_date_for(data[str(n)]) for n in range(1, 17)}
         existing = list(Season.objects.values_list('name', flat=True))
         self.stdout.write(f'Existing Ponds seasons: {len(existing)} ({", ".join(existing)})')
-        self.stdout.write('Replacement: Batch 1 through Batch 16; Batch 16 active')
+        self.stdout.write('Replacement: Batch 1 through Batch 16; Batch 16 completed 2026-12-04')
         self.stdout.write(f'Source rows: {sum(len(v["feeding_days"]) for v in data.values())} feeding days; '
                           f'{sum(len(v["sampling_rows"]) for v in data.values())} samples')
         if options['dry_run']:
@@ -70,8 +70,9 @@ class Command(BaseCommand):
                 stock = Counter(stocks).most_common(1)[0][0] if stocks else 0
                 season = Season.objects.create(
                     name=f'Batch {number}', start_date=starts[number],
-                    end_date=None if number == 16 else date.fromisoformat(batch['end_date']) if batch.get('end_date') else end_date,
-                    is_active=number == 16,
+                    end_date=(None if number == 16 and not batch.get('end_date') else
+                              date.fromisoformat(batch['end_date']) if batch.get('end_date') else end_date),
+                    is_active=number == 16 and not batch.get('end_date'),
                     initial_shrimp_quantity=stock,
                     current_shrimp_quantity=batch.get('final_shrimp_quantity') or stock,
                     average_shrimp_weight_grams=max(weights)[1] if weights else 0,
